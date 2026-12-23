@@ -1,0 +1,51 @@
+/// The smallest app: two buttons, and a clock the server pushes.
+namespace counter
+
+@derive(Default, Copy)
+pub struct Counter { count: i64, seconds: u64 }
+
+@derive(std.Json, Copy)
+pub enum Msg { Inc, Dec, Reset }
+
+impl dreyri.Live<Msg> for Counter {
+    fn title(_m: Counter) -> str { "dreyri counter" }
+    fn style(_m: Counter) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:28rem;padding:0 1rem;color:#1c1917;background:#fafaf9}h1{font-size:4rem;margin:.5rem 0}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}" }
+
+    fn update(mut m: Counter, msg: Msg, _input: dreyri.Input) {
+        match msg {
+            .Inc => m.count = m.count.saturating_add(1)
+            .Dec => m.count = m.count.saturating_sub(1)
+            .Reset => m.count = 0
+        }
+    }
+
+    fn view(m: Counter, mut v: dreyri.View<Msg>) {
+        v.leaf("h1", [("id", "count")], "${m.count}")
+        v.button([("id", "dec")], "−", .Dec)
+        v.button([("id", "inc")], "+", .Inc)
+        v.button([("id", "reset")], "Reset", .Reset)
+        v.leaf("p", [("id", "clock")], "This tab has been open for ${m.seconds} s")
+    }
+
+    fn tick(mut m: Counter) -> bool { m.seconds += 1; true }
+}
+
+priv layer App: dreyri.Runtime {
+    let store: std.sync.Mutex<dreyri.Store<Counter>> = dreyri.Store.new<Counter>()
+    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Counter, Msg>(mut s, call) }) }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App } {
+        std.sys.Stdio.eprintln("http://localhost:8080")
+        dreyri.serve(8080)?
+    }
+}
+
+test "messages move the count" {
+    let m = Counter { count: 1, seconds: 0 }
+    dreyri.Live.update(mut m, Msg.Inc, dreyri.Input {})
+    dreyri.Live.update(mut m, Msg.Inc, dreyri.Input {})
+    dreyri.Live.update(mut m, Msg.Dec, dreyri.Input {})
+    assert m.count == 2
+}

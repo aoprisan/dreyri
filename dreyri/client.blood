@@ -1,0 +1,82 @@
+/// The browser side: opens the stream, posts messages, and morphs the page into each new render.
+namespace dreyri
+
+pub const CLIENT_JS: str = r##"(() => {
+  "use strict";
+  const root = document.getElementById("dreyri");
+  const sid = root.dataset.sid;
+
+  // Changes `from` into `to` in place, so focus, scroll and what is being typed survive.
+  // Elements with an id are matched by id, the rest by position.
+  function morph(from, to) {
+    if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
+    if (from.nodeType !== 1) { if (from.data !== to.data) from.data = to.data; return; }
+    for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
+    for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+    if (from.nodeName === "INPUT" && from.type === "checkbox") from.checked = to.hasAttribute("checked");
+    children(from, to);
+  }
+
+  function children(from, to) {
+    let at = from.firstChild;
+    for (const want of [...to.childNodes]) {
+      let have = at;
+      if (want.id) {
+        have = at;
+        while (have && have.id !== want.id) have = have.nextSibling;
+        if (have && have !== at) from.insertBefore(have, at);
+        else if (!have) { from.insertBefore(want, at); continue; }
+      } else if (at && at.id) { from.insertBefore(want, at); continue; }
+      if (!have) { from.appendChild(want); continue; }
+      at = have.nextSibling;
+      morph(have, want);
+    }
+    while (at) { const next = at.nextSibling; at.remove(); at = next; }
+  }
+
+  function render(html) {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    children(root, t.content);
+  }
+
+  // One request at a time, so messages arrive in the order they were made.
+  let queue = Promise.resolve();
+  function send(msg, fields) {
+    queue = queue.then(async () => {
+      const r = await fetch("/_dreyri/event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Dreyri-Session": sid },
+        body: JSON.stringify({ msg, fields }),
+      });
+      if (r.status === 410) location.reload();
+    }).catch((e) => console.error("dreyri: message not delivered", e));
+  }
+
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-dreyri-click]");
+    if (el) { e.preventDefault(); send(el.dataset.dreyriClick, []); }
+  });
+  document.addEventListener("change", (e) => {
+    const el = e.target.closest("[data-dreyri-change]");
+    if (el) send(el.dataset.dreyriChange, []);
+  });
+  document.addEventListener("submit", (e) => {
+    const el = e.target.closest("[data-dreyri-submit]");
+    if (!el) return;
+    e.preventDefault();
+    const fields = [...new FormData(el)].filter(([, v]) => typeof v === "string").map(([name, value]) => ({ name, value }));
+    send(el.dataset.dreyriSubmit, fields);
+    el.reset();
+  });
+
+  const stream = new EventSource("/_dreyri/stream?sid=" + encodeURIComponent(sid));
+  stream.addEventListener("render", (e) => render(e.data));
+  stream.onopen = () => root.setAttribute("data-online", "");
+  stream.onerror = () => {
+    root.removeAttribute("data-online");
+    // The browser retries a dropped stream itself. It gives up when the session is gone (410).
+    if (stream.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 1000);
+  };
+})();
+"##

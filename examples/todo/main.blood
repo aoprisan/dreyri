@@ -1,0 +1,97 @@
+/// Forms, keyed lists and filtering.
+namespace todo
+
+pub struct Item { id: u64, text: str, done: bool }
+
+@derive(std.Json, Eq, Show, Copy)
+pub enum Filter { All, Open, Done }
+
+pub struct Todo { items: Vec<Item>, next_id: u64, filter: Filter }
+
+impl Default for Todo {
+    fn default() -> Todo { Todo { items: [], next_id: 1, filter: .All } }
+}
+
+@derive(std.Json, Copy)
+pub enum Msg {
+    Add
+    Toggle { id: u64 }
+    Remove { id: u64 }
+    Show { filter: Filter }
+}
+
+const MAX_ITEMS: u64 = 500
+const MAX_TEXT: u64 = 200
+
+impl dreyri.Live<Msg> for Todo {
+    fn title(_m: Todo) -> str { "dreyri todo" }
+    fn style(_m: Todo) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#1c1917;background:#fafaf9}form{display:flex;gap:.5rem}input[name=text]{flex:1;min-width:0}input,button{font:inherit;padding:.4rem .7rem}ul{list-style:none;padding:0}li{display:flex;gap:.6rem;align-items:center;padding:.4rem 0;border-bottom:1px solid #e7e5e4}li span{flex:1;overflow-wrap:anywhere}li.done span{text-decoration:line-through;color:#78716c}nav button[aria-pressed=true]{font-weight:700}" }
+
+    fn update(mut m: Todo, msg: Msg, input: dreyri.Input) {
+        match msg {
+            .Add => {
+                let text = input.get("text").trim()
+                if text.len() == 0 || text.len() > MAX_TEXT || m.items.len() >= MAX_ITEMS { return }
+                m.items.push(Item { id: m.next_id, text, done: false })
+                m.next_id += 1
+            }
+            .Toggle(id) => { for it in mut m.items { if it.id == id { it.done = !it.done } } }
+            .Remove(id) => m.items.retain { it => it.id != id }
+            .Show(filter) => m.filter = filter
+        }
+    }
+
+    fn view(m: Todo, mut v: dreyri.View<Msg>) {
+        v.leaf("h1", [], "Todo")
+        v.form([("id", "add")], .Add, { mut v =>
+            v.void("input", [("name", "text"), ("placeholder", "What needs doing?"), ("aria-label", "New item"), ("maxlength", "200"), ("required", ""), ("autofocus", "")])
+            v.leaf("button", [], "Add")
+        })
+        v.el("ul", [("id", "items")], { mut v =>
+            for it in m.items {
+                let hidden = (m.filter is .Open && it.done) || (m.filter is .Done && !it.done)
+                if hidden { continue }
+                v.el("li", [("id", "item-${it.id}"), ("class", if it.done { "done" } else { "" })], { mut v =>
+                    v.checkbox([("aria-label", "Done")], it.done, .Toggle(it.id))
+                    v.leaf("span", [], it.text)
+                    v.button([("aria-label", "Remove")], "×", .Remove(it.id))
+                })
+            }
+        })
+        let open: u64 = 0
+        for it in m.items { if !it.done { open += 1 } }
+        v.leaf("p", [("id", "left")], "$open left")
+        v.el("nav", [], { mut v =>
+            for f in [Filter.All, Filter.Open, Filter.Done] {
+                v.button([("aria-pressed", if f == m.filter { "true" } else { "false" })], "$f", .Show(f))
+            }
+        })
+    }
+}
+
+priv layer App: dreyri.Runtime {
+    let store: std.sync.Mutex<dreyri.Store<Todo>> = dreyri.Store.new<Todo>()
+    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Todo, Msg>(mut s, call) }) }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App } {
+        std.sys.Stdio.eprintln("http://localhost:8081")
+        dreyri.serve(8081)?
+    }
+}
+
+priv fn typed(text: str) -> dreyri.Input { dreyri.Input { fields: [dreyri.Field { name: "text", value: text.clone() }] } }
+
+test "add, toggle and remove" {
+    let m: Todo = Default.default()
+    dreyri.Live.update(mut m, Msg.Add, typed("  milk "))
+    dreyri.Live.update(mut m, Msg.Add, typed("   "))
+    dreyri.Live.update(mut m, Msg.Add, typed("bread"))
+    assert m.items.len() == 2 && m.items[0].text == "milk"
+    dreyri.Live.update(mut m, Msg.Toggle(1), dreyri.Input {})
+    assert m.items[0].done && !m.items[1].done
+    dreyri.Live.update(mut m, Msg.Remove(1), dreyri.Input {})
+    dreyri.Live.update(mut m, Msg.Remove(99), dreyri.Input {})
+    assert m.items.len() == 1 && m.items[0].id == 2
+}

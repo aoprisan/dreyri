@@ -1,0 +1,111 @@
+/// The HTTP side: one page, one script, one event stream and one endpoint for messages.
+namespace dreyri
+
+priv const ROUTE_PAGE: u32 = 1
+priv const ROUTE_CLIENT: u32 = 2
+priv const ROUTE_STREAM: u32 = 3
+priv const ROUTE_EVENT: u32 = 4
+
+priv const CSP: str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+/// Which session each live stream belongs to, by `ConnId.raw()`.
+priv struct Streams { by_conn: Map<u64, str> }
+
+priv fn streams_new() -> std.sync.Mutex<Streams> { std.sync.Mutex.new(Streams { by_conn: Map.new() }) }
+
+/// Serves the app in `Runtime` at `/`.
+pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
+    let streams: std.sync.Mutex<Streams> = streams_new()
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", ROUTE_PAGE)?
+        b.add(.Get, "/_dreyri/client.js", ROUTE_CLIENT)?
+        b.add_stream(.Get, "/_dreyri/stream", ROUTE_STREAM)?
+        b.add_with_plan(.Post, "/_dreyri/event", ROUTE_EVENT, .Buffer { max_bytes: .Some(64 * 1024) })?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
+        match req.route_id {
+            ROUTE_PAGE => .Reply(page())
+            ROUTE_CLIENT => .Reply(http.Response.text(200, CLIENT_JS.clone())
+                .with_content_type("text/javascript; charset=utf-8")
+                .with_header("Cache-Control", "no-cache")
+                .with_header("X-Content-Type-Options", "nosniff"))
+            ROUTE_STREAM => {
+                let query = std.text.from_utf8_slice(req.query()) ?? ""
+                let sid = http.Form.get_cloned(http.Form.parse(query), "sid") ?? ""
+                let .Patch(html) = Runtime.run(.Connect(sid.clone())) else { return .Reply(http.Response.status(410)) }
+                std.sync.Mutex.with(streams, { mut s => s.by_conn.insert(meta.conn_id.raw(), sid.clone()) })
+                let _ = http.SseHub.subscribe(meta.conn_id, sid)
+                // A reconnecting tab may have missed renders, so every stream starts with the latest.
+                let _ = http.SseHub.push_to(meta.conn_id, frame(html))
+                .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 4 * 1024 * 1024 } }
+            }
+            // The session id must come in a header: another site cannot send one without a CORS
+            // preflight, which this server never grants.
+            ROUTE_EVENT => {
+                let sid = req.header("X-Dreyri-Session") ?? ""
+                let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
+                .Reply(http.Response.empty(match Runtime.run(.Event { sid: sid.clone(), body }) {
+                    .Patch(html) => { let _ = http.SseHub.publish(sid, frame(html)); 204 }
+                    .Unchanged => 204
+                    .Gone => 410
+                    _ => 400
+                }))
+            }
+            _ => .Reply(http.Response.status(404))
+        }
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        let sid = std.sync.Mutex.with(streams, { mut s => s.by_conn.remove(meta.conn_id.raw()) })
+        if sid is .Some(id) { let _ = Runtime.run(.Leave(id.clone())) }
+    }
+}
+
+/// Ticks every session, and pushes the ones that changed.
+pub layer Push: http.Ticker needs { Runtime, http.SseHub } {
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        if Runtime.run(.Tick(now_ms)) is .Patches(all) {
+            for (sid, html) in all { let _ = http.SseHub.publish(sid, frame(html)) }
+        }
+        .Continue
+    }
+}
+
+priv fn frame(html: str) -> http.SseFrame { http.SseFrame { event: "render", data: html.clone() } }
+
+/// 128 random bits in hex. Knowing a session id is what grants access to the session.
+priv fn new_sid() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let out = std.bytes.Bytes.new()
+    for b in std.sys.Random.bytes(16)? { out.push_hex(b.to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+priv fn page() -> http.Response needs { Runtime, std.sys.Random } {
+    let sid = new_sid() catch { std.os.Errno { .. } => return http.Response.status(503) }
+    let .Page { title, style, html } = Runtime.run(.Open(sid.clone())) else { return http.Response.status(503) }
+    let b = http.HtmlBuf.new()
+    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.elem("title", [], title)
+    b.raw("<style>")
+    b.raw(style)
+    b.raw("</style><script src=\"/_dreyri/client.js\" defer></script></head><body><main id=\"dreyri\" data-sid=\"")
+    b.text(sid)
+    b.raw("\">")
+    b.raw(html)
+    b.raw("</main></body></html>")
+    http.Response.html(200, b.finish())
+        .with_header("Cache-Control", "no-store")
+        .with_header("Content-Security-Policy", CSP)
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("X-Content-Type-Options", "nosniff")
+}
+
+/// Serves on `127.0.0.1:port` until the process is stopped.
+pub fn serve(port: u16) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, http.RouteConflict } {
+    provide { http.SseHub.Memory(http.SseHubConfig {}), Server, Push, http.WorkerLane.None, http.PipeLane.None } {
+        http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000) })?
+    }
+}

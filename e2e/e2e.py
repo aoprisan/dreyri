@@ -1,0 +1,77 @@
+"""Browser checks against the built examples. Needs: pip install playwright && playwright install chromium
+Run with `just e2e`, which builds the examples first."""
+import subprocess, sys, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+BIN = Path(__file__).resolve().parent.parent / "bin"
+
+def start(name, port):
+    p = subprocess.Popen([str(BIN / name)], stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        try:
+            urllib.request.urlopen(f"http://localhost:{port}/").read(); return p
+        except OSError:
+            time.sleep(0.1)
+    p.kill(); sys.exit(f"{name} did not start")
+
+def main():
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081)}
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            errors = []
+            def tab(url):
+                page = browser.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(url)
+                expect(page.locator("#dreyri[data-online]")).to_be_visible()
+                return page
+
+            a, b = tab("http://localhost:8080"), tab("http://localhost:8080")
+            for _ in range(20): a.click("#inc")
+            a.click("#dec")
+            expect(a.locator("#count")).to_have_text("19")
+            expect(b.locator("#count")).to_have_text("0")
+            print("ok  clicks arrive in order, and tabs are independent")
+
+            before = a.locator("#clock").inner_text()
+            expect(a.locator("#clock")).not_to_have_text(before, timeout=4000)
+            print("ok  the server pushes without a click")
+
+            t = tab("http://localhost:8081")
+            def add(text): t.fill("input[name=text]", text); t.press("input[name=text]", "Enter")
+            add("milk"); add("<img src=x onerror=alert(1)>"); add("bread")
+            expect(t.locator("li")).to_have_count(3)
+            expect(t.locator("li img")).to_have_count(0)
+            assert t.evaluate("document.activeElement.name") == "text"
+            print("ok  forms work, text is escaped, focus stays")
+
+            t.fill("input[name=text]", "half typed")
+            t.locator("li input").first.check()
+            expect(t.locator("#left")).to_have_text("2 left")
+            assert t.input_value("input[name=text]") == "half typed"
+            t.get_by_role("button", name="Open").click()
+            expect(t.locator("li")).to_have_count(2)
+            t.get_by_role("button", name="All").click()
+            expect(t.locator("li input").first).to_be_checked()
+            t.locator("li button").nth(1).click()
+            expect(t.locator("li span")).to_have_text(["milk", "bread"])
+            print("ok  toggle, filter and remove keep the draft")
+
+            t.context.set_offline(True); t.context.set_offline(False)
+            servers["todo"].kill(); servers["todo"].wait()
+            expect(t.locator("#dreyri[data-online]")).to_have_count(0)
+            servers["todo"] = start("todo", 8081)
+            expect(t.locator("li")).to_have_count(0, timeout=20000)
+            expect(t.locator("#dreyri[data-online]")).to_be_visible(timeout=20000)
+            add("after restart")
+            expect(t.locator("li")).to_have_count(1)
+            print("ok  the page recovers from a server restart (with a new session)")
+
+            assert not errors, errors
+            browser.close()
+    finally:
+        for p in servers.values(): p.kill()
+
+main()

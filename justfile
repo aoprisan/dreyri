@@ -1,0 +1,42 @@
+export PATH := env("HOME") / ".blood/bin:" + env("PATH")
+
+default:
+    @just --list
+
+# Install the pinned Blood compiler (checksum verified) into ~/.blood
+setup:
+    curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh -o /tmp/blood-install.sh
+    sh /tmp/blood-install.sh --version 0.0.19
+    blood pkg lock
+
+# Fetch Blood's own agent skill for the pinned version into .claude/skills
+skill:
+    rm -rf /tmp/blood-src && git clone -q --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git /tmp/blood-src
+    mkdir -p .claude/skills && rm -rf .claude/skills/blood && cp -r /tmp/blood-src/skills/blood .claude/skills/blood
+
+# The inner loop
+test *ARGS:
+    blood test {{ARGS}}
+
+check:
+    blood check --all-errors
+
+# Lint findings in this repository only (dependencies are filtered out)
+lint:
+    @blood lint 2>&1 | grep -E '^(dreyri|counter|todo|examples)' || echo "lint: clean"
+
+# Run an example: just run counter
+run app="counter":
+    blood run {{app}}.main
+
+build:
+    mkdir -p bin
+    blood build counter.main -o bin/counter
+    blood build todo.main -o bin/todo
+
+# Browser checks (needs: pip install playwright && playwright install chromium)
+e2e: build
+    python3 e2e/e2e.py
+
+# Everything, before a commit
+gate: check lint test e2e

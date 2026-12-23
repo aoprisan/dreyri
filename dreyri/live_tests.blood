@@ -1,0 +1,99 @@
+namespace dreyri
+
+@derive(std.Json, Eq, Show, Copy)
+priv enum TMsg { Add { by: u64 }, Rename, Nothing }
+
+@derive(Default)
+priv struct T { n: u64, name: str = "<b>" }
+
+impl Live<TMsg> for T {
+    fn title(_m: T) -> str { "t" }
+    fn update(mut m: T, msg: TMsg, input: Input) {
+        match msg {
+            .Add(by) => m.n = m.n.saturating_add(by)
+            .Rename => m.name = input.get("name")
+            .Nothing => {}
+        }
+    }
+    fn view(m: T, mut v: View<TMsg>) {
+        v.leaf("p", [], "${m.name} ${m.n}")
+        v.button([("id", "add")], "+", .Add(1))
+    }
+    fn tick(mut m: T) -> bool { m.n += 10; true }
+}
+
+priv layer TApp: Runtime {
+    let store: std.sync.Mutex<Store<T>> = Store.with_limits<T>(Limits { max_sessions: 2, idle_ms: 100 })
+    fn run(call: Call) -> Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<T, TMsg>(mut s, call) }) }
+}
+
+priv fn send(sid: str, body: str) -> Answer needs { Runtime } { Runtime.run(.Event { sid: sid.clone(), body: body.clone() }) }
+
+priv const ADD: str = r#"{"msg":"{\"Add\":{\"by\":5}}","fields":[]}"#
+
+test "the first render escapes text and carries the message" {
+    provide { TApp } {
+        let .Page { html, .. } = Runtime.run(.Open("a")) else { fail_test(); return }
+        assert html.contains("<p>&lt;b&gt; 0</p>")
+        assert html.contains("data-dreyri-click=")
+        assert !html.contains("<b>")
+    }
+}
+
+test "a message changes one session only" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open("b"))
+        let .Patch(html) = send("a", ADD) else { fail_test(); return }
+        assert html.contains("&lt;b&gt; 5")
+        let .Patch(other) = Runtime.run(.Connect("b")) else { fail_test(); return }
+        assert other.contains("&lt;b&gt; 0")
+    }
+}
+
+test "form fields reach update, and are escaped on the way out" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        let body = std.json.encode(Wire { msg: std.json.encode<TMsg>(.Rename), fields: [Field { name: "name", value: "<script>" }] })
+        let .Patch(html) = send("a", body) else { fail_test(); return }
+        assert html.contains("&lt;script&gt; 0")
+    }
+}
+
+test "no patch when nothing changed" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        assert send("a", std.json.encode(Wire { msg: std.json.encode<TMsg>(.Nothing), fields: [] })) == .Unchanged
+    }
+}
+
+test "hostile input is refused, not trapped" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        for bad in ["", "{", "[]", r#"{"msg":"{\"Drop\":{}}","fields":[]}"#, r#"{"msg":"","fields":[]}"#, r#"{"msg":"{\"Add\":{\"by\":-1}}","fields":[]}"#] {
+            assert send("a", bad) == .Malformed
+        }
+        assert send("nobody", ADD) == .Gone
+    }
+}
+
+test "sessions are capped, and expire once their stream is gone" {
+    provide { TApp } {
+        let _ = Runtime.run(.Tick(1000))
+        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open("b"))
+        assert Runtime.run(.Open("c")) == .Full
+        let _ = Runtime.run(.Connect("a"))
+        let .Patches(first) = Runtime.run(.Tick(1200)) else { fail_test(); return }
+        assert first.len() == 1 && first[0].0 == "a" && first[0].1.contains("&lt;b&gt; 10")
+        assert send("b", ADD) == .Gone
+        let _ = Runtime.run(.Leave("a"))
+        let _ = Runtime.run(.Tick(1250))
+        assert Runtime.run(.Connect("a")) is .Patch(_)
+        let _ = Runtime.run(.Leave("a"))
+        let _ = Runtime.run(.Tick(1400))
+        assert Runtime.run(.Connect("a")) == .Gone
+    }
+}
+
+priv fn fail_test() { assert false }

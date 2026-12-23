@@ -1,0 +1,55 @@
+# dreyri
+
+Server-side Elm architecture for web apps, in Blood. State, `Msg`, `update` and `view` run on the
+server. The browser gets new HTML over server-sent events and morphs the page into it.
+
+- `docs/PLAN.md`: what to build next, in order, with the definition of done for each phase
+- `docs/DESIGN.md`: the decisions so far and why. Update it when you change one.
+
+## Before writing Blood
+
+Blood is pre-alpha and newer than your training data. Do not write it from memory.
+
+1. Run `just skill` once, then read `.claude/skills/blood/SKILL.md`.
+2. Look things up offline: `blood guide <topic>`, `blood show --docs NAME`, `blood map --sig 'http.*'`.
+3. Copy patterns from the files in `dreyri/`. They compile and are tested.
+
+The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own commit.
+
+## Commands
+
+`just test` is the inner loop. `just gate` must pass before every commit.
+
+## Layout
+
+| File | Holds |
+|---|---|
+| `dreyri/live.blood` | `Live` trait, `Runtime` service, sessions, `run` (the engine: no I/O) |
+| `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
+| `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
+| `dreyri/client.blood` | The browser script, as a string |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists) |
+| `e2e/e2e.py` | Playwright checks against the built examples |
+
+## Rules
+
+- The engine stays free of I/O. Anything that needs a clock, network or randomness goes in `server.blood`.
+- A runtime trap kills the whole server for everyone. Code reachable from a request never uses
+  unchecked `+ - *`, `v[i]` or `s[a..b]` on client-controlled values. Use `saturating_add`,
+  `checked_add`, `get_view`.
+- Every value reaches HTML through `View` (escaped). `raw` is only for constants this repo wrote.
+- Messages come from the client, so they are untrusted. A new `Call` gets a hostile-input test.
+- No runtime dependencies in the browser script, and keep it small.
+- New behaviour in the client gets an e2e check. Everything else gets a Blood test.
+
+## Compiler limits met so far (0.0.19)
+
+- `layer X<T>` does not parse. That is why each app writes a small `Runtime` layer.
+- A generic function that calls trait methods can't be called inside `Mutex.with` from another
+  generic function (`block_expand`). The lock is taken in the app's concrete layer.
+- `M.init()` on a type parameter is not built (`not_built_yet`). Use `let m: M = std.Default.default()`.
+- A layer's `let` step can't call a function with default parameters (`layer_step`).
+- `Map.with_value_mut` keeps its captures borrowed. Use `values_view_mut()[i]`.
+- `one.model.update(..)` is ambiguous with `std.hash.Hasher`. Write `Live.update(mut one.model, ..)`.
+
+Add to this list when you hit a new one.

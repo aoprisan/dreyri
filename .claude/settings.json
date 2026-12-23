@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(just:*)",
+      "Bash(blood check:*)",
+      "Bash(blood test:*)",
+      "Bash(blood lint:*)",
+      "Bash(blood map:*)",
+      "Bash(blood show:*)",
+      "Bash(blood guide:*)"
+    ]
+  }
+}

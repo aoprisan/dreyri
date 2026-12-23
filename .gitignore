@@ -1,0 +1,5 @@
+bin/
+.blood/
+.claude/skills/blood/
+.claude/settings.local.json
+__pycache__/

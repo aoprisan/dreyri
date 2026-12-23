@@ -1,0 +1,66 @@
+/// The view side: an HTML builder that knows how to attach typed messages to elements.
+namespace dreyri
+
+/// Builds one render of a model. Text and attribute values are always escaped. `Msg` values are
+/// written as JSON into `data-dreyri-*` attributes, and come back typed in `Live.update`.
+pub struct View<Msg> {
+    priv buf: http.HtmlBuf
+    /// Never set: it ties the builder to the message type its elements may send.
+    priv sends: Option<Msg> = .None
+}
+
+pub fn View.new<Msg>() -> View<Msg> { View { buf: http.HtmlBuf.with_capacity(1024) } }
+
+/// `<tag attrs>` around whatever `body` writes.
+pub fn View.el<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], body: (mut View<Msg>) -> ()) {
+    v.buf.open(tag, attrs)
+    body(mut v)
+    v.buf.close(tag)
+}
+
+/// `<tag attrs>text</tag>`, with `text` escaped.
+pub fn View.leaf<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], text: str) {
+    v.buf.elem(tag, attrs, text)
+}
+
+/// Escaped text.
+pub fn View.text<Msg>(mut v: View<Msg>, s: str) { v.buf.text(s) }
+
+/// A void element, such as `input` or `br`.
+pub fn View.void<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)]) { v.buf.void_elem(tag, attrs) }
+
+/// A button that sends `msg` when pressed.
+pub fn View.button<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], label: str, msg: Msg) {
+    let all = with_message(attrs, "data-dreyri-click", std.json.encode<Msg>(msg))
+    all.push(("type", "button"))
+    v.buf.elem("button", all, label)
+}
+
+/// A checkbox that sends `msg` when toggled. Its state always comes from the model.
+pub fn View.checkbox<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], checked: bool, msg: Msg) {
+    let all = with_message(attrs, "data-dreyri-change", std.json.encode<Msg>(msg))
+    all.push(("type", "checkbox"))
+    if checked { all.push(("checked", "")) }
+    v.buf.void_elem("input", all)
+}
+
+/// A form that sends `msg` with its named fields (see `Input.get`) when submitted.
+pub fn View.form<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], msg: Msg, body: (mut View<Msg>) -> ()) {
+    let all = with_message(attrs, "data-dreyri-submit", std.json.encode<Msg>(msg))
+    v.buf.open("form", all)
+    body(mut v)
+    v.buf.close("form")
+}
+
+/// The finished HTML.
+pub fn View.finish<Msg>(move v: View<Msg>) -> str {
+    let View { buf, sends: _ } = move v
+    buf.finish().into_str()
+}
+
+priv fn with_message(attrs: [(str, str)], name: str, move json: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = Vec.with_capacity(attrs.len() + 3)
+    for a in attrs { all.push(a.clone()) }
+    all.push((name.clone(), json))
+    all
+}

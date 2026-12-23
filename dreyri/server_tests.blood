@@ -1,0 +1,34 @@
+/// The HTTP surface, through the real request pipeline but without a socket.
+namespace dreyri
+
+priv fn sid_of(html: str) -> str {
+    let mark = "data-sid=\""
+    let at = html.find(mark) ?? return ""
+    let from = at + mark.len()
+    html[from..from + 32].clone()
+}
+
+test "the page opens a session that messages can reach" {
+    provide { std.sys.Random.Fixed, TApp, http.SseHub.None, Server } {
+        let page = http.call_exchange(http.TestReq.get("/"))
+        assert page.status == 200
+        assert page.header("Cache-Control") == .Some("no-store")
+        assert page.header("Content-Security-Policy") is .Some(_)
+        let sid = sid_of(std.text.from_utf8_slice(page.body) ?? "")
+        assert sid.len() == 32
+
+        let ok = http.call_exchange(http.TestReq.post("/_dreyri/event").header("X-Dreyri-Session", sid).body_text(ADD))
+        assert ok.status == 204
+        let bad = http.call_exchange(http.TestReq.post("/_dreyri/event").header("X-Dreyri-Session", sid).body_text("{"))
+        assert bad.status == 400
+    }
+}
+
+test "a message without a known session is refused" {
+    provide { std.sys.Random.Fixed, TApp, http.SseHub.None, Server } {
+        assert http.call_exchange(http.TestReq.post("/_dreyri/event").body_text(ADD)).status == 410
+        assert http.call_exchange(http.TestReq.get("/_dreyri/stream?sid=nobody")).status == 410
+        assert http.call_exchange(http.TestReq.get("/_dreyri/event")).status == 405
+        assert http.call_exchange(http.TestReq.get("/nope")).status == 404
+    }
+}
