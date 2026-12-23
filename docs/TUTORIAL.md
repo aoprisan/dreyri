@@ -350,7 +350,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             let worker = fork { keep(lane) }
             defer std.tasks.Task.join_ok(move worker)
             defer lane.close()
-            dreyri.serve_with(8085, lane)?
+            dreyri.serve_with(8080, lane)?
         }
     }
 }
@@ -371,7 +371,7 @@ test "names come back from the database, the newest first" {
 }
 ```
 
-The finished app is [`examples/guestbook`](../examples/guestbook/main.blood).
+The finished app is [`examples/guestbook`](../examples/guestbook/main.blood), there on port 8085.
 
 ## Where to go next
 

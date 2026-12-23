@@ -59,7 +59,7 @@ The spike is done: a database can work on its own thread (see the design).
 - The tutorial gets a section on it.
 - Done when: a browser check restarts the server and finds the names.
 
-## 9. Putting it online (done, but for the tag)
+## 9. Putting it online (done)
 - A guide: TLS proxy, `Options.address_header`, session ids kept out of the proxy's logs, backups.
 - The scroll position comes back when going back.
 - A click refused by the rate limit is not lost without a sign.
