@@ -64,6 +64,7 @@ pub const CLIENT_JS: str = r##"(() => {
     } else html = u.html;
     version = u.v;
     if ("title" in u) document.title = u.title;
+    if ("style" in u) document.querySelector("style").textContent = u.style;
     const t = document.createElement("template");
     t.innerHTML = html;
     children(root, t.content);

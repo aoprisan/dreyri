@@ -82,7 +82,7 @@ The spike is done: a database can work on its own thread (see the design).
 - Passwords, card numbers and one-time codes are never stored.
 - Done when: a browser check restarts the servers and finds the text.
 
-## 12. Sessions that outlive a restart
+## 12. Sessions that outlive a restart (done)
 The spike is done: it works for a clean stop, and tabs don't even reload (see the design).
 - An app opts in, and its model then derives `std.Json`. Apps that don't, compile and behave as now.
 - On SIGTERM: stop serving, settle the jobs, then write the sessions to a file only its owner can read.

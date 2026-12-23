@@ -27,6 +27,8 @@ pub struct Update {
     pub version: u64
     /// `.None` when it is still the same.
     pub title: Option<str> = .None
+    /// The page's CSS, for a tab that may still have that of an older version.
+    pub style: Option<str> = .None
     pub change: Change
 }
 
@@ -34,6 +36,7 @@ pub struct Update {
 pub fn Update.data(u: Update) -> str {
     let head = "{\"v\":${u.version}"
     if u.title is .Some(title) { head.push(",\"title\":${std.json.encode<str>(title)}") }
+    if u.style is .Some(style) { head.push(",\"style\":${std.json.encode<str>(style)}") }
     match u.change {
         .Full(html) => "$head,\"html\":${std.json.encode<str>(html)}}"
         .Steps(ops) => {

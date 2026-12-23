@@ -32,19 +32,29 @@ Caddy gets the certificate itself, speaks HTTP/2, passes updates on at once, and
 `X-Forwarded-For` that a client sends. It writes no access log unless you ask for one, as here:
 
 ```
+(no_ids) {
+	format filter {
+		wrap json
+		fields {
+			request>uri query {
+				delete sid
+			}
+			request>headers>X-Dreyri-Session delete
+		}
+	}
+}
+
+{
+	log {
+		import no_ids
+	}
+}
+
 example.com {
 	reverse_proxy 127.0.0.1:8085
 	log {
 		output file /var/log/caddy/guestbook.log
-		format filter {
-			wrap json
-			fields {
-				request>uri query {
-					delete sid
-				}
-				request>headers>X-Dreyri-Session delete
-			}
-		}
+		import no_ids
 	}
 }
 ```
@@ -60,6 +70,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/example.com/privkey.pem;
     access_log /var/log/nginx/guestbook.log no_query;
+    error_log /var/log/nginx/guestbook.error.log crit;
 
     location / {
         proxy_pass http://127.0.0.1:8085;
@@ -73,8 +84,9 @@ server {
 
 Each tab takes two of nginx's `worker_connections`, so raise those along with the number of people.
 
-The error log of either proxy does show the whole address when the app is down. The sessions are gone
-with the app, so those ids are worth nothing.
+The last block of the Caddy configuration, and `error_log` with `crit` in that of nginx, are for when the app
+is down: both proxies then log the whole address as an error, with the id in it. Ids stay valid over a
+restart if the app keeps its sessions (see below).
 
 ## Running it
 
@@ -100,11 +112,37 @@ WantedBy=multi-user.target
 
 `guestbook.db` ends up in `/var/lib/guestbook`. A server holds at most 10,000 connections.
 
-**A restart is noticed.** Models live in memory, so every open tab reloads once the app is back, and starts
-anew at the same address. Until then it shows the page as it was. Text that was typed and not sent comes back, except in
-password and card fields. Clicks made meanwhile are lost, and so are jobs that were still waiting for the
-database.
 Run one process per app: two would not share sessions.
+
+## Restarts
+
+On SIGTERM, which is what `systemctl restart` sends, the app stops within a second or so. Jobs that wait for
+the database are done first. What the open tabs see depends on the app:
+
+| | `KeptApp` and `Options.keep` | Otherwise, or after a crash |
+|---|---|---|
+| The page | carries on where it was | reloads, and starts anew at the same address |
+| Clicks made meanwhile | arrive, for up to half a minute | are lost |
+| Text typed and not sent | is still there | comes back, except in password and card fields |
+
+The [tutorial](TUTORIAL.md) shows how to turn it on. The file is written to the working directory, unless you
+give a whole path. It holds everything that is in the models, and only its owner can read it. It is
+removed as soon as the app has started, so don't be surprised to never see it.
+
+**When you change the model**, the new version has to read what the old one wrote:
+
+- A new field needs a default: `mood: str = ""`, `tags: Vec<str> = []`. An `Option` needs none.
+- You can remove a field, and add a variant to an enum.
+- After any other change the tabs that it concerns reload, as after a crash.
+- **Renaming a field that has a default loses its value, without a sign.** With
+  `@std.Json(alias: "old_name")` on the field, the new version reads the old name too.
+- `start` doesn't run again, so a topic that only the new version subscribes to in `start` isn't heard
+  in tabs that were open.
+
+A new version of dreyri with another browser script makes all tabs reload.
+
+A job that takes longer than 10 seconds is not waited for: its page gets the message for when there is no
+answer. The process itself ends once that job is done.
 
 ## Backups
 

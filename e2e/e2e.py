@@ -1,6 +1,6 @@
 """Browser checks against the built examples. Needs: pip install playwright && playwright install chromium
 Run with `just e2e`, which builds the examples first."""
-import http.client, json, re, subprocess, sys, tempfile, time, urllib.request
+import http.client, json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -17,7 +17,7 @@ def start(name, port, cwd=None):
 
 def main():
     folder = tempfile.TemporaryDirectory()  # For the guestbook's database.
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084), "guestbook": start("guestbook", 8085, folder.name)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -330,6 +330,39 @@ def main():
             add("after restart")
             expect(t.locator("li")).to_have_count(1)
             print("ok  the page recovers from a server restart (with a new session)")
+
+            # A clean stop keeps the sessions of these two, so their tabs carry on without a reload.
+            files = [Path(folder.name) / "jobs.json", Path(folder.name) / "sessions.json"]
+            def stop(*names):
+                for name, how in zip(names, (signal.SIGTERM, signal.SIGINT)): servers[name].send_signal(how)
+                for name in names: assert servers[name].wait(15) == 0, name
+            j, book, other = tab("http://localhost:8084"), tab("http://localhost:8085"), tab("http://localhost:8085")
+            j.click("#click"); expect(j.locator("#clicks")).to_have_text("1")
+            book.fill("#name", "half a na")
+            for page in (j, book, other): page.evaluate("window.same = true")
+            other.evaluate("document.querySelector('style').textContent = 'an old version'")
+            j.click("#slow"); expect(j.locator("#note")).to_have_text("waiting")
+            stop("jobs", "guestbook")
+            for f in files: assert f.stat().st_mode & 0o777 == 0o600, oct(f.stat().st_mode)
+            j.click("#click"); j.click("#click")
+            other.fill("#name", "Grace"); other.press("#name", "Enter")
+            servers["jobs"] = start("jobs", 8084, folder.name); servers["guestbook"] = start("guestbook", 8085, folder.name)
+            expect(j.locator("#clicks")).to_have_text("3", timeout=15000)
+            expect(j.locator("#note")).to_have_text("slow is done")
+            expect(book.locator("li").first).to_have_text("Grace", timeout=15000)
+            assert book.locator("li", has_text="Grace").count() == 1
+            assert book.input_value("#name") == "half a na"
+            assert "an old version" not in other.evaluate("document.querySelector('style').textContent")
+            for page in (j, book, other): assert page.evaluate("window.same")
+            assert not any(f.exists() for f in files)
+            print("ok  open tabs carry on after a restart: no reload, a click made meanwhile counts once, work is finished")
+
+            # A crash leaves no sessions, and above all not those of the last clean stop.
+            servers["jobs"].kill(); servers["jobs"].wait()
+            servers["jobs"] = start("jobs", 8084, folder.name)
+            expect(j.locator("#clicks")).to_have_text("0", timeout=15000)
+            expect(j.locator("#dreyri[data-online]")).to_be_visible(timeout=15000)
+            print("ok  a crash brings back no old state")
 
             # What was typed survives a restart: half typed, refused, sent meanwhile, or in a field that
             # only comes back later. `stored` is what the script kept for the reload.

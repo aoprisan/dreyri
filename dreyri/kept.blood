@@ -1,0 +1,101 @@
+/// Sessions that outlive a restart: `@derive(dreyri.KeptApp)` and `Options.keep`.
+///
+/// The engine turns its sessions into text, and back. `server.blood` keeps that text in a file, between
+/// a stop and the next start.
+namespace dreyri
+
+/// One session. `model` is JSON of its own, so that one that this version can't read spoils no other.
+@derive(std.Json)
+priv struct KeptSession { sid: str, addr: str, topics: Vec<str>, version: u64, last: u64, model: str }
+
+/// `client` is the browser script that the open tabs run.
+@derive(std.Json)
+priv struct Kept { client: str, sessions: Vec<KeptSession> }
+
+/// Like `step`, for the layer that `@derive(dreyri.KeptApp)` writes.
+pub fn step_kept<M: Live<Msg> + std.Default + std.Json + std.Portable + std.Storable, Msg: std.Json + std.Clone>(held: std.sync.Mutex<Option<Store<M>>>, call: Call) -> Answer {
+    let .Some(s) = take_store<M>(held) else { return .Full }
+    let answer: Answer = match call {
+        .Save => save<M, Msg>(mut s)
+        .Load(text) => load<M, Msg>(mut s, text)
+        _ => run<M, Msg>(mut s, call)
+    }
+    put_store<M>(held, .Some(move s))
+    answer
+}
+
+/// Ends every session. A job that is still out has nobody to answer to, so its session gets the message
+/// for when there is no answer.
+priv fn save<M: Live<Msg> + std.Json, Msg: std.Json + std.Clone>(mut s: Store<M>) -> Answer {
+    // From here on a job is refused at once, instead of going out.
+    s.limits.max_jobs = 0
+    s.jobs = Vec.new()
+    for i in 0..s.sessions.len() {
+        let all = s.sessions.values_view_mut()
+        for text in std.mem.replace(mut all[i].waiting, Vec.new()) {
+            let msg = std.json.decode<Msg>(text) catch { std.json.Bad { .. } => continue }
+            let fx: Effects<Msg> = Effects {}
+            let now = s.sessions.values_view_mut()
+            Live.update(mut now[i].model, msg, Input {}, mut fx)
+            let _ = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
+        }
+    }
+    let out: Vec<KeptSession> = []
+    for i in 0..s.sessions.len() {
+        let one = s.sessions.values_view()[i]
+        out.push(KeptSession { sid: s.sessions.keys_view()[i].clone(), addr: one.addr.clone(), topics: one.topics.clone(), version: one.version, last: one.last, model: std.json.encode<M>(one.model) })
+    }
+    s.sessions.clear()
+    s.waiting = 0
+    .Saved(std.json.encode<Kept>(Kept { client: CLIENT_JS.clone(), sessions: out }))
+}
+
+priv fn load<M: Live<Msg> + std.Json, Msg>(mut s: Store<M>, text: str) -> Answer {
+    let kept = std.json.decode<Kept>(text) catch { std.json.Bad { .. } => return .Malformed }
+    // A tab only gets a new script by loading the page again, and it does that when its session is gone.
+    if kept.client != CLIENT_JS { return .Unchanged }
+    for one in kept.sessions {
+        if s.sessions.len() >= s.limits.max_sessions { break }
+        let model = std.json.decode<M>(one.model) catch { std.json.Bad { .. } => continue }
+        let html = render<M, Msg>(model)
+        let title = model.title()
+        s.sessions.insert(one.sid.clone(), Session { model, addr: one.addr.clone(), topics: one.topics.clone(), title, html, version: one.version.saturating_add(1), last: one.last, kept: true, idle_since: s.now_ms })
+    }
+    .Unchanged
+}
+
+/// How long a stop waits for jobs before it saves without their answers.
+priv const SETTLE_NS: u64 = 10_000_000_000
+
+/// Passes on the answers of the jobs that are out, and what `update` asks for in return.
+priv fn settle_jobs(lane: Lane) needs { Runtime, http.SseHub, std.sys.Clock } {
+    let until = std.sys.Clock.now().saturating_add(SETTLE_NS)
+    // Counted too: an app that asks again after each failure is never done.
+    for _ in 0..10_000 {
+        hand_out(lane)
+        take_answers(lane)
+        if Runtime.run(.Waiting) == .Waiting(0) { return }
+        let left = until.saturating_sub(std.sys.Clock.now())
+        if left == 0 { return }
+        if lane.done.recv_timeout(left) is .Ok(a) { finish(a.job, a.answer) }
+    }
+}
+
+/// Reads the sessions that the last stop left, and removes the file first. If they were still there
+/// after a crash, they would bring back an old state, or whatever caused the crash.
+priv fn load_sessions(path: str) needs { Runtime, std.sys.Fs } fails { std.sys.IoError } {
+    // An app that doesn't derive `KeptApp` would lose its sessions, and nobody would know why.
+    if Runtime.run(.Load("")) == .NotKept { fail std.sys.io(.Invalid, "$path: Options.keep needs @derive(dreyri.KeptApp)") }
+    if !std.sys.Fs.exists(path)? { return }
+    let bytes = std.sys.Fs.read(path)?
+    std.sys.Fs.remove(path)?
+    let _ = Runtime.run(.Load(std.text.from_utf8_lossy(bytes)))
+}
+
+/// Whoever reads this file can act as any open tab, so only its owner may (0600).
+priv fn save_sessions(path: str) needs { Runtime, std.sys.Fs } fails { std.sys.IoError } {
+    let .Saved(text) = Runtime.run(.Save) else { return }
+    let f = std.sys.AtomicFile.create(path, 384)?
+    f.write_all(text) catch { e => { f.abort(); fail e } }
+    f.commit()?
+}

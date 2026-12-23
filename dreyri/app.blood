@@ -10,11 +10,20 @@ namespace dreyri
 @deriver(derive_app, outputs: ["layer {T}.Live"], uses: [Runtime, Store, step, std.Option, std.sync.Mutex])
 pub trait App {}
 
+/// The same, for an app whose open tabs carry on after a restart (see `Options.keep`). The model has to
+/// derive `std.Json`.
+@deriver(derive_kept_app, outputs: ["layer {T}.Live"], uses: [Runtime, Store, step_kept, std.Option, std.sync.Mutex])
+pub trait KeptApp {}
+
 pub fn derive_app(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { app_plan(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+    try { app_plan(s, "dreyri.step")? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
 }
 
-priv fn app_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+pub fn derive_kept_app(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { app_plan(s, "dreyri.step_kept")? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn app_plan(s: std.meta.Schema, step: str) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let info = std.meta.def_info(s, s.target)
     let model: Option<std.meta.Ty> = .None
     let msg: Option<std.meta.Ty> = .None
@@ -35,7 +44,7 @@ priv fn app_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let lock = std.meta.local(mut b, "store")
     let call = std.meta.local(mut b, "call")
     let body = std.meta.push_expr(mut b, .Call {
-        callee: std.meta.declared_use(s, "dreyri.step")?
+        callee: std.meta.declared_use(s, step)?
         type_args: [m, g]
         has_member: false
         member: ""

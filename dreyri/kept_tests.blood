@@ -1,0 +1,179 @@
+namespace dreyri
+
+@derive(KeptApp)
+pub struct KApp { model: T, msg: TMsg }
+
+/// `T` in a version with one field more, which has no default.
+@derive(std.Json, Default)
+priv struct Newer { n: u64, name: str, added: u64 }
+
+impl Live<TMsg> for Newer {
+    fn title(_m: Newer) -> str { "newer" }
+    fn update(mut _m: Newer, _msg: TMsg, _input: Input, mut _fx: Effects<TMsg>) {}
+    fn view(m: Newer, mut v: View<TMsg>) { v.text(m.name) }
+}
+
+@derive(KeptApp)
+pub struct NewerApp { model: Newer, msg: TMsg }
+
+/// `T` in a version that looks different, with a field renamed and one more.
+@derive(std.Json, Default)
+priv struct Restyled { @std.Json(alias: "n") count: u64 = 0, name: str, tags: Vec<str> = [] }
+
+impl Live<TMsg> for Restyled {
+    fn title(_m: Restyled) -> str { "restyled" }
+    fn style(_m: Restyled) -> str { "p{color:red}" }
+    fn update(mut _m: Restyled, _msg: TMsg, _input: Input, mut _fx: Effects<TMsg>) {}
+    fn view(m: Restyled, mut v: View<TMsg>) { v.leaf("h1", [], "${m.count}") }
+}
+
+@derive(KeptApp)
+pub struct RestyledApp { model: Restyled, msg: TMsg }
+
+priv fn saved() -> str needs { Runtime } { if Runtime.run(.Save) is .Saved(text) { text.clone() } else { "" } }
+
+/// The CSS that `sid` gets when it connects.
+priv fn style_of(sid: str) -> Option<str> needs { Runtime } { if Runtime.run(.Connect(sid.clone())) is .Latest(now) { now.style.clone() } else { .Some("gone") } }
+
+test "a saved session carries on where it was" {
+    let text = ""
+    provide { KApp.Live(Store.new<T>()) } {
+        open("a")
+        open("b")
+        let _ = say("a", .Enter, 1)
+        let _ = say("a", .Add(5), 2)
+        text = saved()
+        // Ended here, or a request that comes late would change what nobody saves.
+        assert say("a", .Add(5), 3) == .Gone
+    }
+    provide { KApp.Live(Store.new<T>()) } {
+        assert Runtime.run(.Load(text)) == .Unchanged
+        assert html_of("a").contains(" 5<")
+        // It has had message 2, but not 3.
+        assert say("a", .Add(5), 2) == .Updates([])
+        assert say("a", .Add(5), 3) is .Updates(_)
+        // It is still subscribed.
+        assert html_for(say("b", .Shout(1), 1), "a").contains(" 11<")
+        assert html_of("b").contains(" 0<")
+    }
+}
+
+test "the tab gets the look of the new version when it is back, and only then" {
+    let text = ""
+    provide { KApp.Live(Store.new<T>()) } {
+        open("a")
+        let _ = say("a", .Add(5))
+        assert style_of("a") is .None
+        text = saved()
+    }
+    provide { RestyledApp.Live(Store.new<Restyled>()) } {
+        let _ = Runtime.run(.Load(text))
+        assert style_of("a") == .Some("p{color:red}")
+        assert html_of("a") == "<h1>5</h1>"
+    }
+}
+
+test "a session that this version can't read is dropped, and the others are not" {
+    let text = ""
+    provide { KApp.Live(Store.new<T>()) } {
+        open("a")
+        open("b")
+        let _ = say("a", .Add(3))
+        text = saved()
+    }
+    provide { NewerApp.Live(Store.new<Newer>()) } {
+        let _ = Runtime.run(.Load(text.replace("\\\"n\\\":3", "\\\"added\\\":1,\\\"n\\\":3")))
+        assert Runtime.run(.Connect("a")) is .Latest(_)
+        assert Runtime.run(.Connect("b")) == .Gone
+    }
+}
+
+test "tabs with another browser script, or a damaged file, start anew" {
+    let text = ""
+    provide { KApp.Live(Store.new<T>()) } { open("a"); text = saved() }
+    provide { KApp.Live(Store.new<T>()) } {
+        assert Runtime.run(.Load(text.replace("use strict", "use stricter"))) == .Unchanged
+        for bad in ["", "{", "null", "[]", "{\"client\":\"\",\"sessions\":[{}]}", text[0..text.len() / 2].clone()] { assert Runtime.run(.Load(bad.clone())) == .Malformed }
+        assert Runtime.run(.Connect("a")) == .Gone
+    }
+    provide { KApp.Live(Store.with_limits<T>(Limits { max_sessions: 0 })) } {
+        let _ = Runtime.run(.Load(text))
+        assert Runtime.run(.Connect("a")) == .Gone
+    }
+}
+
+test "a job without an answer gives the other message before saving" {
+    let text = ""
+    provide { KApp.Live(Store.new<T>()) } {
+        for sid in ["out", "answered", "asked", "again"] { open(sid) }
+        let _ = say("out", .Ask(1))
+        let _ = say("answered", .Ask(2))
+        for job in jobs() { if job.sid == "answered" { let _ = Runtime.run(.Done { job: job.clone(), answer: .Some(job.msg.clone()) }) } }
+        assert Runtime.run(.Waiting) == .Waiting(1)
+        // These never left the engine, and the second asks again whatever happens.
+        let _ = say("asked", .Ask(3))
+        let _ = say("again", .Again)
+        text = saved()
+    }
+    provide { KApp.Live(Store.new<T>()) } {
+        let _ = Runtime.run(.Load(text))
+        assert Runtime.run(.Waiting) == .Waiting(0) && jobs().len() == 0
+        assert html_of("out").contains("failed 0") && html_of("asked").contains("failed 0")
+        assert html_of("answered").contains("&lt;b&gt; 2")
+        assert html_of("again") != ""
+    }
+}
+
+test "a stop waits for the work that is out, and for what follows from it" {
+    provide { std.sys.Signals.Test, std.sys.Clock.Live, std.tasks.PoolTasks, KApp.Live(Store.new<T>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        open("a")
+        scope {
+            let worker = fork { provide { Evens } { lane.run() } }
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            let _ = say("a", .Ask(2))
+            let _ = say("a", .Ask(4))
+            settle_jobs(lane)
+            assert html_of("a").contains("&lt;b&gt; 60")
+        }
+    }
+}
+
+test "the file is gone once it is read" {
+    provide { std.sys.MemFs(), KApp.Live(Store.new<T>()) } {
+        load_sessions("s.json")?
+        open("a")
+        save_sessions("s.json")?
+        assert Runtime.run(.Connect("a")) == .Gone
+        load_sessions("s.json")?
+        assert Runtime.run(.Connect("a")) is .Latest(_)
+        assert !std.sys.Fs.exists("s.json")?
+        // Also when it can't be used.
+        std.sys.Fs.write_atomic("s.json", "{")?
+        load_sessions("s.json")?
+        assert !std.sys.Fs.exists("s.json")?
+    }
+}
+
+test "an app that can't be saved says so at the start" {
+    provide { std.sys.MemFs(), TApp.Live(Store.new<T>()) } {
+        let said = ""
+        load_sessions("s.json") catch { e => { said = "$e" } }
+        assert said.contains("dreyri.KeptApp")
+        assert Runtime.run(.Save) == .NotKept
+    }
+}
+
+test "SIGTERM stops the server at the next tick" {
+    provide { std.sys.Signals.Test, KApp.Live(Store.new<T>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        provide { Push(lane) } {
+            assert http.Ticker.on_tick(1000) is .Continue
+            std.sys.Signals.Test.inject(.Term)
+            assert http.Ticker.on_tick(2000) is .Stop
+        }
+    }
+}

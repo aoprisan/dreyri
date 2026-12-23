@@ -371,6 +371,35 @@ test "names come back from the database, the newest first" {
 }
 ```
 
+## 7. Restart without anyone noticing
+
+The names survive a restart, but the open tabs don't: each one reloads and starts anew. The server can also
+write the models to a file when it stops, and read them back when it starts. Three small changes do that.
+The model has to become text, so it derives `std.Json`:
+
+```blood
+@derive(Default, std.Json)
+pub struct Book { names: Vec<str>, draft: str, problem: str, saving: str }
+```
+
+`App` derives `KeptApp` instead of `App`:
+
+```blood
+@derive(dreyri.KeptApp)
+```
+
+And in `main`, `serve_with` gets the name of the file:
+
+```blood
+            dreyri.serve_with(8080, lane, dreyri.Options { keep: "sessions.json" })?
+```
+
+Run it, type half a name in one tab, and stop the server with Ctrl-C. Sign in another tab while it is
+down, then start it again. The half name is still there, and the other name appears in both tabs.
+
+When you change the model later, give each new field a default, such as `mood: str = ""`. A tab whose
+model the new version can't read reloads, as before. [The guide](DEPLOY.md#restarts) has the details.
+
 The finished app is [`examples/guestbook`](../examples/guestbook/main.blood), there on port 8085.
 
 ## Where to go next

@@ -7,7 +7,7 @@ priv const SHOWN: u64 = 200
 
 /// `draft` and `problem` are the name that was refused, and why. `saving` is the name on its way to the
 /// database.
-@derive(Default)
+@derive(Default, std.Json)
 pub struct Book { names: Vec<str>, draft: str, problem: str, saving: str }
 
 @derive(std.Json)
@@ -128,7 +128,7 @@ priv fn keep(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-@derive(dreyri.App)
+@derive(dreyri.KeptApp)
 priv struct App { model: Book, msg: Msg }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
@@ -139,7 +139,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             let worker = fork { keep(lane) }
             defer std.tasks.Task.join_ok(move worker)
             defer lane.close()
-            dreyri.serve_with(8085, lane)?
+            dreyri.serve_with(8085, lane, dreyri.Options { keep: "sessions.json" })?
         }
     }
 }

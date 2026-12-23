@@ -28,6 +28,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 |---|---|
 | `dreyri/live.blood` | `Live` trait, `Runtime` service, sessions, `run` (the engine: no I/O) |
 | `dreyri/app.blood` | `@derive(dreyri.App)`: writes the `Runtime` layer of an app |
+| `dreyri/kept.blood` | `KeptApp`: sessions that outlive a restart |
 | `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish, ask), as data |
 | `dreyri/lane.blood` | `Work` and `Lane`: jobs for another thread, and the way back |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
@@ -71,6 +72,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 - A `bench fn` in a file that a dependent app compiles needs a machine grant there. Files named
   `*_tests.blood` stay out of dependents.
 - Services that aren't `shareable`, such as `sql.Db`, don't cross a `fork`. Provide them inside it.
+- `SignalWatcher` is not `shareable`. In a `Mutex` it can cross a `fork`.
 - `Channel` and `Task` are linear: a `?` between making one and releasing it is refused. Use `defer`, or
   catch the failure first.
 - `std.Json` refuses an object without a key for a `Vec` field, unless the field has a default (`= []`). An

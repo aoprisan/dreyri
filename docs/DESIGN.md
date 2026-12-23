@@ -43,6 +43,12 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | Unsent text is kept in `sessionStorage`, and only for the reload into a new session | It belongs to the tab, no server sees it, and it is removed as soon as the new page has read it |
 | Fields are found again by `id`, or by the form's `id` and their `name`, on the same address | A new version of the app may have a different page. A field that isn't there waits: the message box of a chat comes back once the user has joined again |
 | Text that comes back is an `input` event | A search as you type then finds the same things again, without a special case |
+| Sessions are written to a file at a clean stop only, and the file is removed before it is used | Writing all the time costs more, and an old file after a crash would bring back an old state, or what caused the crash |
+| An app opts in with `KeptApp` | The model has to derive `std.Json`. Asking that of every app would break those that exist |
+| Each model is JSON inside JSON | One that the new version can't read is dropped alone, and its tab reloads |
+| Before saving, the server waits up to 10 s for jobs. A session whose job is still out gets its `otherwise` | The answer would have nowhere to go, and the page would wait for good |
+| A kept tab gets the style again when it connects, and sessions are dropped when the browser script changed | It never reloads, so it would keep the look and the script of the old version |
+| `Lane.new` starts to watch for the signal, also without `keep` | It comes before the `fork`. A thread that was there first would let the signal end the process |
 | When the stream ends for good, an empty message asks why, and only a 410 reloads the page | `EventSource` doesn't tell the status. Reloading while a proxy answers 502 would leave the tab on the proxy's error page |
 | Scroll positions are kept per history entry, in the browser script | The browser puts them back before the page has come over the stream, so it only gets it right without a network in between |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
@@ -149,11 +155,12 @@ What went wrong, so what a real version has to do:
 
 ## Known limits
 
-- State is lost on restart, and the page reloads into a new session, at the same address.
+- State is lost on a crash, and on a restart unless the app derives `KeptApp`. The page then reloads into a
+  new session, at the same address.
 - Scroll positions are forgotten when the page reloads, and only the page itself has one: not a box that
   scrolls inside it.
-- One worker does all jobs, so a slow one holds up those behind it. Jobs that wait when the process is
-  stopped are lost.
+- One worker does all jobs, so a slow one holds up those behind it, and a stop. Jobs that wait when the
+  process crashes are lost.
 - `update` runs on the server's only thread, so publishing to a topic renders every subscriber before the next request.
 - A topic keeps no history: a session only hears what is published after it subscribed.
 - 10,000 sessions at most. One client can use them all, unless `Options.address_header` names the
@@ -161,10 +168,10 @@ What went wrong, so what a real version has to do:
 - After half a minute without an answer a message is given up. The text of a form comes back, a click is
   lost, and `#dreyri` gets `data-failed`, which the app has to give a style. The message may have arrived
   all the same, when only the answers were lost.
-- Clicks that still wait are lost when the server restarts, and everything is when the tab is closed or
+- Clicks that still wait are lost when the session is, and everything is when the tab is closed or
   reloaded by hand. Of a form that waits the text comes back after a restart. It may have arrived all the
   same, when only the answer was lost.
-- After a restart only text comes back: no ticked boxes, choices, files or `contenteditable`.
+- When a tab reloads into a new session only text comes back: no ticked boxes, choices, files or `contenteditable`.
 - Cleartext HTTP on 127.0.0.1, with one connection per tab: it needs a proxy with HTTPS and HTTP/2, that
   keeps ids out of its logs (see [the guide](DEPLOY.md)).
 - Not for production: Blood itself is pre-alpha.

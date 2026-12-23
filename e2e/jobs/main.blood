@@ -1,7 +1,7 @@
 /// For the browser checks: work that is slow, work that fails, and work asked for in `tick`.
 namespace jobs
 
-@derive(Default)
+@derive(Default, std.Json)
 pub struct Page { clicks: u64, note: str, ticking: bool }
 
 @derive(std.Json)
@@ -42,7 +42,7 @@ impl dreyri.Live<Msg> for Page {
     }
 }
 
-@derive(dreyri.App)
+@derive(dreyri.KeptApp)
 priv struct App { model: Page, msg: Msg }
 
 priv layer Worker: dreyri.Work {
@@ -71,7 +71,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             // `worker` has to be joined, also when serving fails.
             defer std.tasks.Task.join_ok(move worker)
             defer lane.close()
-            dreyri.serve_with(8084, lane)?
+            dreyri.serve_with(8084, lane, dreyri.Options { keep: "jobs.json" })?
         }
     }
 }

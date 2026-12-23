@@ -57,6 +57,12 @@ pub enum Call {
     Tick { now_ms: u64 }
     /// Takes the jobs asked for since the last time.
     Jobs
+    /// How many jobs have no answer yet?
+    Waiting
+    /// Ends every session, and gives them all as text. See `Options.keep`.
+    Save
+    /// Opens the sessions that `Save` gave, except those that this version of the app can't read.
+    Load { text: str }
     /// `job` is over. `answer` is the message it gave, as JSON, or `.None` when it failed.
     Done { job: Job, answer: Option<str> }
 }
@@ -71,6 +77,10 @@ pub enum Answer {
     Updates(Vec<Update>)
     Unchanged
     Jobs(Vec<Job>)
+    Waiting(u64)
+    Saved(str)
+    /// The app doesn't derive `dreyri.KeptApp`, so its sessions can't be saved.
+    NotKept
     /// The session is unknown or expired: the browser should reload.
     Gone
     /// The app has no page at that path.
@@ -110,8 +120,10 @@ priv struct Session<M> {
     sent: u64 = 0
     /// The number of the last message or visit that was carried out.
     last: u64 = 0
-    /// Jobs without an answer yet.
-    waiting: u64 = 0
+    /// For each job without an answer yet: the message for when there is none, as JSON.
+    waiting: Vec<str> = []
+    /// Whether it comes from before a restart, so that the tab may still show the old style.
+    kept: bool = false
     topics: Vec<str> = []
     title: str
     html: str
@@ -152,16 +164,24 @@ priv fn render<M: Live<Msg>, Msg>(m: M) -> str {
 /// Blood 0.0.19 refuses to run an app's functions inside `Mutex.with` here, so the store is taken out
 /// for the length of the call. The server has one thread, so nobody finds it missing.
 pub fn step<M: Live<Msg> + std.Default + std.Portable + std.Storable, Msg: std.Json + std.Clone>(held: std.sync.Mutex<Option<Store<M>>>, call: Call) -> Answer {
-    let .Some(s) = std.sync.Mutex.with(held, { mut o => std.mem.replace(mut o, .None) }) else { return .Full }
+    let .Some(s) = take_store<M>(held) else { return .Full }
     let answer = run<M, Msg>(mut s, call)
+    put_store<M>(held, .Some(move s))
+    answer
+}
+
+priv fn take_store<M: std.Portable + std.Storable>(held: std.sync.Mutex<Option<Store<M>>>) -> Option<Store<M>> {
+    std.sync.Mutex.with(held, { mut o => std.mem.replace(mut o, .None) })
+}
+
+priv fn put_store<M: std.Portable + std.Storable>(held: std.sync.Mutex<Option<Store<M>>>, move s: Option<Store<M>>) {
     // A closure can't move what it captures, but it can empty another lock.
-    let hand = std.sync.Mutex.new(Option.Some(move s))
+    let hand = std.sync.Mutex.new(move s)
     std.sync.Mutex.with(held, { mut o =>
         let back = std.sync.Mutex.with(hand, { mut h => std.mem.replace(mut h, .None) })
         let _ = std.mem.replace(mut o, move back)
     })
     let _ = std.sync.Mutex.into_inner(move hand)
-    answer
 }
 
 priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
@@ -189,7 +209,8 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
             let all = s.sessions.values_view_mut()
             all[i].streams += 1
-            .Latest(Update { sid: sid.clone(), version: all[i].version, title: .Some(all[i].title.clone()), change: .Full(all[i].html.clone()) })
+            let style: Option<str> = if all[i].kept { .Some(all[i].model.style()) } else { .None }
+            .Latest(Update { sid: sid.clone(), version: all[i].version, title: .Some(all[i].title.clone()), style, change: .Full(all[i].html.clone()) })
         }
         .Leave(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
@@ -223,12 +244,14 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             if number > 0 { all[i].last = number }
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
+        .Waiting => .Waiting(s.waiting)
+        .Save | .Load(_) => .NotKept
         .Jobs => .Jobs(std.mem.replace(mut s.jobs, Vec.new()))
         .Done { job, answer } => {
             s.waiting = s.waiting.saturating_sub(1)
             let i = s.sessions.index_of_opt(job.sid) ?? return .Gone
             let all = s.sessions.values_view_mut()
-            all[i].waiting = all[i].waiting.saturating_sub(1)
+            settled(mut all[i].waiting, job.otherwise)
             // An answer that isn't a `Msg` is a bug in the app's `Work`, so the work failed.
             let msg = std.json.decode<Msg>(answer ?? "") catch {
                 std.json.Bad { .. } => std.json.decode<Msg>(job.otherwise) catch { std.json.Bad { .. } => return .Malformed }
@@ -288,11 +311,12 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move se
                 .Subscribe(topic) => join(mut all[one.from].topics, topic)
                 .Unsubscribe(topic) => leave(mut all[one.from].topics, topic)
                 .Ask { msg, otherwise } => {
-                    if all[one.from].waiting < s.limits.max_jobs && s.waiting < s.limits.max_jobs_in_all {
-                        all[one.from].waiting += 1
+                    if all[one.from].waiting.len() < s.limits.max_jobs && s.waiting < s.limits.max_jobs_in_all {
+                        let refusal = std.json.encode<Msg>(otherwise)
+                        all[one.from].waiting.push(refusal.clone())
                         s.waiting += 1
                         let sid = s.sessions.keys_view()[one.from].clone()
-                        s.jobs.push(Job { sid, msg: std.json.encode<Msg>(msg), otherwise: std.json.encode<Msg>(otherwise) })
+                        s.jobs.push(Job { sid, msg: std.json.encode<Msg>(msg), otherwise: refusal })
                         continue
                     }
                     published += 1
@@ -332,6 +356,13 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move se
         all[i].html = html
     }
     out
+}
+
+/// Takes one `otherwise` off the list.
+priv fn settled(mut waiting: Vec<str>, otherwise: str) {
+    for i in 0..waiting.len() {
+        if waiting[i] == otherwise { let _ = try waiting.remove(i); return }
+    }
 }
 
 priv fn join(mut topics: Vec<str>, topic: str) {

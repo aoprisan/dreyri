@@ -88,6 +88,8 @@ test "a patch that would not be smaller is the full HTML" {
 test "updates are written as the JSON that the browser reads" {
     let full = Update { sid: "a", version: 1, title: .Some("a \"b\""), change: .Full("<p>\"\r\n</p>") }
     assert full.data() == r#"{"v":1,"title":"a \"b\"","html":"<p>\"\r\n</p>"}"#
+    let styled = Update { sid: "a", version: 1, style: .Some("p{}"), change: .Full("") }
+    assert styled.data() == "{\"v\":1,\"style\":\"p{}\",\"html\":\"\"}"
     let patch = Update { sid: "a", version: 2, change: .Steps([.Keep(3), .Skip(10), .Put("<b>")]) }
     assert patch.data() == r#"{"v":2,"ops":[3,-10,"<b>"]}"#
 }

@@ -2,6 +2,7 @@ bin/
 *.db
 *.db-shm
 *.db-wal
+sessions.json
 .blood/
 .claude/skills/blood/
 .claude/settings.local.json

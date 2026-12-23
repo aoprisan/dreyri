@@ -20,19 +20,25 @@ pub struct Lane {
     priv done: std.sync.Channel<Answered>
     /// Wakes the server's loop, while it runs.
     priv wake: std.sync.Mutex<Option<http.OffloadWake>>
+    /// Watches for SIGTERM and Ctrl-C. It is here because it has to start before the thread that does the work:
+    /// a thread that doesn't know of it would let the signal end the process.
+    priv stop: std.sync.Mutex<Option<std.sys.SignalWatcher>>
 }
 
 /// Give it back with `release`, after the thread that runs it has been joined.
-pub fn Lane.new() -> Lane {
+/// From here until `release` SIGTERM and Ctrl-C don't end the process. They make `serve_with` return.
+pub fn Lane.new() -> Lane needs { std.sys.Signals } {
     Lane {
         jobs: std.sync.Channel.new<Job>(0)
         done: std.sync.Channel.new<Answered>(0)
         wake: std.sync.Mutex.new<Option<http.OffloadWake>>(.None)
+        stop: std.sync.Mutex.new<Option<std.sys.SignalWatcher>>(try std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int]))
     }
 }
 
-pub fn Lane.release(move lane: Lane) {
-    let Lane { jobs, done, wake } = move lane
+pub fn Lane.release(move lane: Lane) needs { std.sys.Signals } {
+    let Lane { jobs, done, wake, stop } = move lane
+    match std.sync.Mutex.into_inner(move stop) { .Some(w) => { let _ = try w.close() }, .None => () }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
     release_wake(std.sync.Mutex.into_inner(move wake))
@@ -85,6 +91,19 @@ priv fn set_wake(lane: Lane, move new: Option<http.OffloadWake>) -> Option<http.
     })
     release_wake(std.sync.Mutex.into_inner(move hand))
     move old
+}
+
+/// Whether the process was asked to stop.
+priv fn stopping(lane: Lane) -> bool needs { std.sys.Signals } {
+    std.sync.Mutex.with(lane.stop, { mut s =>
+        match s {
+            .Some(w) => {
+                let got = std.sys.Signals.try_recv(w) catch { std.sys.IoError { .. } => .None }
+                got is .Some(_)
+            }
+            .None => false
+        }
+    })
 }
 
 /// Passes the answers that are in to the engine, and sends out the new HTML.

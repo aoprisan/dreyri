@@ -67,7 +67,7 @@ test "an app that always asks again doesn't hang the server" {
         open("a")
         assert html_for(say("a", .Again), "a").contains("&lt;b&gt; ${MAX_PUBLISHED + 1}")
     }
-    provide { TApp.Live(Store.new<T>()), http.SseHub.None } {
+    provide { std.sys.Signals.Test, TApp.Live(Store.new<T>()), http.SseHub.None } {
         let lane = Lane.new()
         defer lane.release()
         lane.close()
@@ -89,7 +89,7 @@ priv layer Evens: Work {
 }
 
 test "a closed lane finishes the jobs that wait, in order, on another thread" {
-    provide { std.tasks.PoolTasks, TApp.Live(Store.new<T>()), http.SseHub.None } {
+    provide { std.sys.Signals.Test, std.tasks.PoolTasks, TApp.Live(Store.new<T>()), http.SseHub.None } {
         let lane = Lane.new()
         defer lane.release()
         open("a")
@@ -108,7 +108,7 @@ test "a closed lane finishes the jobs that wait, in order, on another thread" {
 }
 
 test "an abandoned lane fails the jobs that wait, and all later ones" {
-    provide { TApp.Live(Store.new<T>()), http.SseHub.None } {
+    provide { std.sys.Signals.Test, TApp.Live(Store.new<T>()), http.SseHub.None } {
         let lane = Lane.new()
         defer lane.release()
         open("a")
@@ -125,7 +125,7 @@ test "an abandoned lane fails the jobs that wait, and all later ones" {
 }
 
 test "a tick hands out the jobs itself" {
-    provide { TApp.Live(Store.new<T>()), http.SseHub.None } {
+    provide { std.sys.Signals.Test, TApp.Live(Store.new<T>()), http.SseHub.None } {
         let lane = Lane.new()
         defer lane.release()
         lane.close()

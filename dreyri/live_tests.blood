@@ -16,7 +16,7 @@ priv enum TMsg {
     Again
 }
 
-@derive(Default)
+@derive(Default, std.Json)
 priv struct T { n: u64, name: str = "<b>" }
 
 impl Live<TMsg> for T {
