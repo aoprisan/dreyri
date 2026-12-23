@@ -6,9 +6,9 @@
 2. `client.js` opens `GET /_dreyri/stream?sid=…`. The server answers with the latest render.
 3. A click posts `{"msg": "<JSON of Msg>", "fields": [...]}` to `/_dreyri/event`, with the id in a header.
 4. The engine decodes `Msg`, runs `update`, carries out its effects, then runs `view` for every session
-   that was reached. HTML that changed is sent to its session's stream as an SSE `render` event. The
+   that was reached. What changed is sent to its session's stream as an SSE `render` event. The
    POST itself answers 204.
-5. The browser morphs the page: elements with an `id` are matched by id, the rest by position.
+5. The browser rebuilds the HTML from the last one it had, and morphs the page: elements with an `id` are matched by id, the rest by position.
 
 ## Decisions
 
@@ -19,12 +19,29 @@
 | A published message goes through `update`, publisher included | Everyone in a topic sees the same messages in the same order |
 | Topics are looked up by walking the sessions | No second index to keep in step when a session leaves or expires. 10,000 is a short walk |
 | At most 100 messages published per call, 64 topics per session | An app whose messages answer each other would otherwise hang the server |
-| Whole HTML per change, morphed in the browser | Correct first. The diff in phase 2 only saves bandwidth |
+| Patches are steps over the HTML text, not the DOM | The browser rebuilds the same string, then morphs as for a full render. Paths into the DOM would break wherever the HTML parser adds or merges nodes |
+| The diff is ours, not `pkg/diff` | `pkg/diff` exports C symbols, so every app would have to grant it FFI |
+| Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
 | `Runtime` is one operation on plain data | Services can't be generic in Blood, so types are erased at this line |
 | Messages travel as JSON of the `Msg` type | `@derive(std.Json)` validates shape for free. Clients can still send any valid `Msg` |
 | Session id in a header on POST | Another site can't send it without a CORS preflight, which is never granted |
 | Sessions with no stream are dropped after 30 s | A phone can lose its signal briefly and resume |
+
+## What an update costs
+
+Ticking one row of a 1,000 row to-do list (`blood bench -k dreyri`, one x86-64 cloud machine, so
+compare the rows with each other only):
+
+| | Sent | Server time, after rendering |
+|---|---|---|
+| Full HTML (before phase 2) | 218,643 bytes | 0.27 ms |
+| Patch | 188 bytes | 0.42 ms |
+| Worst case: nothing lines up, full HTML after all | all of it | 1.5 ms |
+
+Rendering the page itself takes 0.46 ms. The search gives up after 400 added and removed tokens
+(`MAX_EDITS`), and then sends the stretch between the first and the last change. The full HTML is
+sent on connect, and whenever the patch would not be smaller.
 
 ## Spike: can `Live.update` declare `needs`?
 

@@ -45,10 +45,17 @@ priv fn send(sid: str, body: str) -> Answer needs { Runtime } { Runtime.run(.Eve
 /// `msg` posted by `sid`, as the browser would.
 priv fn say(sid: str, msg: TMsg) -> Answer needs { Runtime } { send(sid, std.json.encode(Wire { msg: std.json.encode<TMsg>(msg), fields: [] })) }
 
-/// The HTML in `a` for `sid`, or `""`.
-priv fn html_for(a: Answer, sid: str) -> str {
-    if a is .Patches(all) { for p in all { if p.0 == sid { return p.1.clone() } } }
+/// The HTML of `sid` if `a` holds an update for it, or `""`.
+priv fn html_for(a: Answer, sid: str) -> str needs { Runtime } {
+    if a is .Updates(all) { for u in all { if u.sid == sid { return html_of(sid) } } }
     ""
+}
+
+/// What the browser of `sid` shows now.
+priv fn html_of(sid: str) -> str needs { Runtime } {
+    let .Latest(now) = Runtime.run(.Connect(sid.clone())) else { return "" }
+    let _ = Runtime.run(.Leave(sid.clone()))
+    if now.change is .Full(html) { html.clone() } else { "" }
 }
 
 priv const ADD: str = r#"{"msg":"{\"Add\":{\"by\":5}}","fields":[]}"#
@@ -68,8 +75,7 @@ test "a message changes one session only" {
         let _ = Runtime.run(.Open("b"))
         let html = html_for(send("a", ADD), "a")
         assert html.contains("&lt;b&gt; 5")
-        let .Patch(other) = Runtime.run(.Connect("b")) else { fail_test(); return }
-        assert other.contains("&lt;b&gt; 0")
+        assert html_of("b").contains("&lt;b&gt; 0")
     }
 }
 
@@ -85,7 +91,7 @@ test "form fields reach update, and are escaped on the way out" {
 test "no patch when nothing changed" {
     provide { TApp } {
         let _ = Runtime.run(.Open("a"))
-        assert say("a", .Nothing) == .Patches([])
+        assert say("a", .Nothing) == .Updates([])
     }
 }
 
@@ -106,12 +112,12 @@ test "sessions are capped, and expire once their stream is gone" {
         let _ = Runtime.run(.Open("b"))
         assert Runtime.run(.Open("c")) == .Full
         let _ = Runtime.run(.Connect("a"))
-        let .Patches(first) = Runtime.run(.Tick(1200)) else { fail_test(); return }
-        assert first.len() == 1 && first[0].0 == "a" && first[0].1.contains("&lt;b&gt; 10")
+        let .Updates(first) = Runtime.run(.Tick(1200)) else { fail_test(); return }
+        assert first.len() == 1 && first[0].sid == "a" && html_of("a").contains("&lt;b&gt; 10")
         assert send("b", ADD) == .Gone
         let _ = Runtime.run(.Leave("a"))
         let _ = Runtime.run(.Tick(1250))
-        assert Runtime.run(.Connect("a")) is .Patch(_)
+        assert Runtime.run(.Connect("a")) is .Latest(_)
         let _ = Runtime.run(.Leave("a"))
         let _ = Runtime.run(.Tick(1400))
         assert Runtime.run(.Connect("a")) == .Gone
@@ -123,9 +129,9 @@ test "a session opened before the first tick gets its full idle time" {
         let _ = Runtime.run(.Open("a"))
         let _ = Runtime.run(.Open("b"))
         let _ = Runtime.run(.Tick(5000))
-        assert Runtime.run(.Connect("a")) is .Patch(_)
+        assert Runtime.run(.Connect("a")) is .Latest(_)
         let _ = Runtime.run(.Tick(5099))
-        assert send("b", ADD) is .Patches(_)
+        assert send("b", ADD) is .Updates(_)
         let _ = Runtime.run(.Tick(5100))
         assert send("b", ADD) == .Gone
     }
@@ -151,9 +157,8 @@ test "a session never receives a topic it left" {
         let _ = say("b", .Enter)
         let _ = say("b", .Enter)
         let _ = say("b", .Exit)
-        assert say("a", .Shout(7)) == .Patches([])
-        let .Patch(html) = Runtime.run(.Connect("b")) else { fail_test(); return }
-        assert html.contains("&lt;b&gt; 0")
+        assert say("a", .Shout(7)) == .Updates([])
+        assert html_of("b").contains("&lt;b&gt; 0")
     }
 }
 
@@ -197,11 +202,11 @@ test "start and tick can publish too" {
         let .Page { html, others, .. } = Runtime.run(.Open("a")) else { fail_test(); return }
         assert html == "<p>heard 1</p>" && others.len() == 0
         let .Page { others: second, .. } = Runtime.run(.Open("b")) else { fail_test(); return }
-        assert second.len() == 1 && second[0].0 == "a" && second[0].1 == "<p>heard 2</p>"
+        assert second.len() == 1 && second[0].sid == "a" && html_of("a") == "<p>heard 2</p>"
         let _ = Runtime.run(.Connect("a"))
         let ticked = Runtime.run(.Tick(1000))
         assert html_for(ticked, "a") == "<p>heard 102</p>" && html_for(ticked, "b") == "<p>heard 101</p>"
-        assert Runtime.run(.Tick(2000)) == .Patches([])
+        assert Runtime.run(.Tick(2000)) == .Updates([])
     }
 }
 

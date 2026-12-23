@@ -1,0 +1,48 @@
+/// `blood bench -k dreyri`: what one update of a 1,000 row list costs.
+namespace dreyri
+
+/// A to-do list as `examples/todo` renders it, with row `done` ticked.
+priv fn rows(n: u64, done: u64) -> str {
+    let v: View<u64> = View.new()
+    v.buf.open("ul", [("id", "items")])
+    for i in 0..n {
+        v.buf.open("li", [("id", "item-$i"), ("class", if i == done { "done" } else { "" })])
+        v.checkbox([("aria-label", "Done")], i == done, i)
+        v.leaf("span", [], "Item number $i")
+        v.button([("aria-label", "Remove")], "×", i)
+        v.buf.close("li")
+    }
+    v.buf.close("ul")
+    v.leaf("p", [("id", "left")], if done < n { "${n - 1} left" } else { "$n left" })
+    v.finish()
+}
+
+pub fn bench_render_1000_rows(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(rows(1000, 500).len()) }
+    acc
+}
+
+pub fn bench_send_full_1000_rows(mut b: std.perf.Bencher) -> u64 {
+    let new = rows(1000, 500)
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(Update { sid: "", version: 1, change: .Full(new.clone()) }.data().len()) }
+    acc
+}
+
+pub fn bench_send_patch_1000_rows(mut b: std.perf.Bencher) -> u64 {
+    let old = rows(1000, 1000)
+    let new = rows(1000, 500)
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(Update { sid: "", version: 1, change: changes(old, new) }.data().len()) }
+    acc
+}
+
+/// The worst case: nothing lines up, so the search runs to `MAX_EDITS` and is thrown away.
+pub fn bench_send_unrelated_1000_rows(mut b: std.perf.Bencher) -> u64 {
+    let old = rows(1000, 1000)
+    let new = old.replace("Item", "Thing").replace("item-", "thing-").replace("Done", "Ready").replace("Remove", "Drop").replace("</", " </")
+    let acc: u64 = 0
+    while b.step() { acc = acc.wrapping_add(Update { sid: "", version: 1, change: changes(old, new) }.data().len()) }
+    acc
+}

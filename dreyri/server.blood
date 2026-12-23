@@ -35,11 +35,11 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
             ROUTE_STREAM => {
                 let query = std.text.from_utf8_slice(req.query()) ?? ""
                 let sid = http.Form.get_cloned(http.Form.parse(query), "sid") ?? ""
-                let .Patch(html) = Runtime.run(.Connect(sid.clone())) else { return .Reply(http.Response.status(410)) }
+                let .Latest(now) = Runtime.run(.Connect(sid.clone())) else { return .Reply(http.Response.status(410)) }
                 std.sync.Mutex.with(streams, { mut s => s.by_conn.insert(meta.conn_id.raw(), sid.clone()) })
                 let _ = http.SseHub.subscribe(meta.conn_id, sid)
                 // A reconnecting tab may have missed renders, so every stream starts with the latest.
-                let _ = http.SseHub.push_to(meta.conn_id, frame(html))
+                let _ = http.SseHub.push_to(meta.conn_id, frame(now))
                 .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 4 * 1024 * 1024 } }
             }
             // The session id must come in a header: another site cannot send one without a CORS
@@ -48,7 +48,7 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
                 let sid = req.header("X-Dreyri-Session") ?? ""
                 let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
                 .Reply(http.Response.empty(match Runtime.run(.Event { sid: sid.clone(), body }) {
-                    .Patches(all) => { publish(all); 204 }
+                    .Updates(all) => { publish(all); 204 }
                     .Gone => 410
                     _ => 400
                 }))
@@ -66,16 +66,16 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
 /// Ticks every session, and pushes the ones that changed.
 pub layer Push: http.Ticker needs { Runtime, http.SseHub } {
     fn on_tick(now_ms: u64) -> http.TickAction {
-        if Runtime.run(.Tick(now_ms)) is .Patches(all) { publish(all) }
+        if Runtime.run(.Tick(now_ms)) is .Updates(all) { publish(all) }
         .Continue
     }
 }
 
-priv fn publish(all: Vec<(str, str)>) needs { http.SseHub } {
-    for (sid, html) in all { let _ = http.SseHub.publish(sid, frame(html)) }
+priv fn publish(all: Vec<Update>) needs { http.SseHub } {
+    for u in all { let _ = http.SseHub.publish(u.sid, frame(u)) }
 }
 
-priv fn frame(html: str) -> http.SseFrame { http.SseFrame { event: "render", data: html.clone() } }
+priv fn frame(u: Update) -> http.SseFrame { http.SseFrame { event: "render", data: u.data() } }
 
 /// 128 random bits in hex. Knowing a session id is what grants access to the session.
 priv fn new_sid() -> str needs { std.sys.Random } fails { std.os.Errno } {

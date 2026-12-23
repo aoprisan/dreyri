@@ -80,6 +80,36 @@ def main():
             expect(bob.locator("li")).to_have_text(["bob joined", "bob quiet here"])
             print("ok  two tabs hear each other, until one leaves the room")
 
+            # Records every update, and can hide the next one from the client.
+            spy = browser.new_page()
+            spy.on("pageerror", lambda e: errors.append(str(e)))
+            spy.add_init_script("""(() => {
+                window.updates = []; window.hide = false;
+                const add = EventSource.prototype.addEventListener;
+                EventSource.prototype.addEventListener = function (name, fn) {
+                    add.call(this, name, (e) => {
+                        window.updates.push(e.data);
+                        if (window.hide) window.hide = false; else fn(e);
+                    });
+                };
+            })()""")
+            spy.goto("http://localhost:8081")
+            expect(spy.locator("#dreyri[data-online]")).to_be_visible()
+            for i in range(30):
+                spy.fill("input[name=text]", f"👋 item {i}"); spy.press("input[name=text]", "Enter")
+            expect(spy.locator("li")).to_have_count(30)
+            spy.locator("li input").nth(20).check()
+            expect(spy.locator("li.done span")).to_have_text("👋 item 20")
+            last = spy.evaluate("updates.at(-1)")
+            assert '"ops":' in last and len(last) < 400, last
+            spy.evaluate("window.hide = true")
+            spy.locator("li input").nth(10).check()
+            spy.wait_for_function("!window.hide")
+            spy.locator("li input").nth(5).check()
+            expect(spy.locator("li.done span")).to_have_text(["👋 item 5", "👋 item 10", "👋 item 20"])
+            assert '"html":' in spy.evaluate("updates.at(-1)")
+            print("ok  updates are small patches, and a missed one is made up for")
+
             box = t.locator("input[name=text]")
             for fail in (lambda r: r.abort(), lambda r: r.fulfill(status=500)):
                 t.route("**/_dreyri/event", fail)

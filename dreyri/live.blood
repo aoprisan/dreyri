@@ -48,11 +48,11 @@ pub enum Call {
 @derive(Eq, Show)
 pub enum Answer {
     /// First render of a new session, and new HTML for the others that `start` reached.
-    Page { title: str, style: str, html: str, others: Vec<(str, str)> }
+    Page { title: str, style: str, html: str, others: Vec<Update> }
     /// The latest HTML of the session that connected.
-    Patch(str)
-    /// New HTML as `(sid, html)`, for every session that the call changed.
-    Patches(Vec<(str, str)>)
+    Latest(Update)
+    /// One for every session whose HTML the call changed.
+    Updates(Vec<Update>)
     Unchanged
     /// The session is unknown or expired: the browser should reload.
     Gone
@@ -79,6 +79,7 @@ priv struct Session<M> {
     model: M
     topics: Vec<str> = []
     html: str
+    version: u64 = 0
     streams: u64 = 0
     idle_since: u64
 }
@@ -118,7 +119,7 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M
             let i = s.sessions.len()
             s.sessions.insert(sid.clone(), Session { model, html: "", idle_since: s.now_ms })
             let others = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
-            others.retain { p => p.0 != sid }
+            others.retain { u => u.sid != sid }
             let one = s.sessions.values_view()[i]
             .Page { title: one.model.title(), style: one.model.style(), html: one.html.clone(), others }
         }
@@ -126,7 +127,7 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
             let all = s.sessions.values_view_mut()
             all[i].streams += 1
-            .Patch(all[i].html.clone())
+            .Latest(Update { sid: sid.clone(), version: all[i].version, change: .Full(all[i].html.clone()) })
         }
         .Leave(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
@@ -144,7 +145,7 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M
             let fx: Effects<Msg> = Effects {}
             let all = s.sessions.values_view_mut()
             Live.update(mut all[i].model, msg, input, mut fx)
-            .Patches(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
+            .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
         .Tick(now_ms) => {
             // Sessions opened before the first tick were stamped 0: their idle time starts now.
@@ -164,14 +165,14 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M
                 if Live.tick(mut all[i].model, mut fx) { changed.push(i) }
                 for one in move sent_by<Msg>(i, move fx) { sent.push(move one) }
             }
-            .Patches(settle<M, Msg>(mut s, move sent, move changed))
+            .Updates(settle<M, Msg>(mut s, move sent, move changed))
         }
     }
 }
 
 /// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.
-/// Answers the new HTML of those whose HTML is different.
-priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<(str, str)> {
+/// Answers with an update for each whose HTML is different.
+priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<Update> {
     let dirty = Vec.filled<bool>(s.sessions.len(), false)
     for i in changed { dirty[i] = true }
     let published: u64 = 0
@@ -197,14 +198,16 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sen
         }
         sent = move next
     }
-    let out: Vec<(str, str)> = []
+    let out: Vec<Update> = []
     for i in 0..dirty.len() {
         if !dirty[i] { continue }
         let html = render<M, Msg>(s.sessions.values_view()[i].model)
-        if html == s.sessions.values_view()[i].html { continue }
+        let sid = s.sessions.keys_view()[i].clone()
         let all = s.sessions.values_view_mut()
-        all[i].html = html.clone()
-        out.push((s.sessions.keys_view()[i].clone(), html))
+        if html == all[i].html { continue }
+        all[i].version += 1
+        out.push(Update { sid, version: all[i].version, change: changes(all[i].html, html) })
+        all[i].html = html
     }
     out
 }

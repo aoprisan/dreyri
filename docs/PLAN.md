@@ -15,7 +15,7 @@ The feature that makes a demo worth showing: several people on one page.
 - Example `chat`, with an e2e check using two tabs.
 - Done when: two tabs see each other's messages, and a session can't receive a topic it left.
 
-## 2. Send only what changed
+## 2. Send only what changed (done)
 - Server-side diff of the old and new render, sent as a small patch list.
 - Property test with `pkg/verify`: `apply(diff(a, b), a) == b` for generated trees.
 - Fall back to a full render on connect, and whenever the patch is larger.

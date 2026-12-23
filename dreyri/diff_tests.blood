@@ -1,0 +1,99 @@
+namespace dreyri
+
+/// What the browser does with the steps.
+priv fn apply(ops: Vec<Op>, old: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for op in ops {
+        match op {
+            .Keep(n) => {
+                let to = after(old, at, n)
+                out.push(old[at..to])
+                at = to
+            }
+            .Skip(n) => at = after(old, at, n)
+            .Put(s) => out.push(s)
+        }
+    }
+    out
+}
+
+/// The byte offset `n` UTF-16 units past `at`.
+priv fn after(s: str, from: u64, n: u64) -> u64 {
+    let left = n
+    let at = from
+    while left > 0 {
+        let d = std.text.decode_char(s, at)
+        left -= if d.len == 4 { 2 } else { 1 }
+        at += d.len
+    }
+    at
+}
+
+priv fn a_text(mut t: std.Tape) -> str {
+    let all: Vec<str> = ["", "a", "a\n", "\n", "milk & bread", "−", "é", "👋", "👋👋 hi", "x\r\ny"]
+    all[t.pick(all.len())].clone()
+}
+priv fn a_tag(mut t: std.Tape) -> str {
+    let all: Vec<str> = ["p", "ul", "li", "span", "b"]
+    all[t.pick(all.len())].clone()
+}
+
+priv fn tree(mut t: std.Tape, mut v: View<TMsg>, depth: u64) {
+    for _ in 0..t.pick(5) {
+        if depth == 0 || t.pick(3) == 0 { v.text(a_text(mut t)) }
+        else {
+            let tag = a_tag(mut t)
+            v.buf.open(tag, [("id", a_text(mut t))])
+            tree(mut t, mut v, depth - 1)
+            v.buf.close(tag)
+        }
+    }
+}
+
+priv fn html(mut t: std.Tape) -> str {
+    let v: View<TMsg> = View.new()
+    tree(mut t, mut v, 4)
+    v.finish()
+}
+
+test "applying the steps from a to b turns a into b" {
+    verify.property(seed: 2026, trials: 2000) { mut t =>
+        let a = html(mut t)
+        let b = html(mut t)
+        // Two unrelated trees, and one tree with another put into it.
+        let c = "$a<hr>$b"
+        apply(steps(a, b), a) == b && apply(steps(a, c), a) == c && apply(steps(c, b), c) == b
+    }
+}
+
+test "pages with too many edits to line up still come out right" {
+    let a = "<h1>x</h1>"
+    let b = "<h1>x</h1>"
+    for i in 0..MAX_EDITS {
+        a.push("<p>a$i")
+        b.push("<p>b$i")
+    }
+    a.push("<hr>")
+    b.push("<hr>")
+    assert steps(a, b).len() == 4
+    assert apply(steps(a, b), a) == b
+}
+
+test "a patch that would not be smaller is the full HTML" {
+    assert changes("<p>one</p>", "<b>two</b>") == .Full("<b>two</b>")
+    assert changes("", "<b>two</b>") == .Full("<b>two</b>")
+}
+
+test "updates are written as the JSON that the browser reads" {
+    let full = Update { sid: "a", version: 1, change: .Full("<p>\"\r\n</p>") }
+    assert full.data() == r#"{"v":1,"html":"<p>\"\r\n</p>"}"#
+    let patch = Update { sid: "a", version: 2, change: .Steps([.Keep(3), .Skip(10), .Put("<b>")]) }
+    assert patch.data() == r#"{"v":2,"ops":[3,-10,"<b>"]}"#
+}
+
+test "one toggled row of 1,000 is sent in under 1 KB" {
+    let u = Update { sid: "a", version: 2, change: changes(rows(1000, 1000), rows(1000, 500)) }
+    assert u.change is .Steps(_)
+    assert u.data().len() < 1024
+}

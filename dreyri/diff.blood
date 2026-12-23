@@ -1,0 +1,200 @@
+/// What to send when a page changes: the steps from the old HTML to the new, or all of it.
+namespace dreyri
+
+/// One step of a patch. Lengths are in UTF-16 units, the way the browser counts its strings.
+@derive(Eq, Show)
+pub enum Op {
+    /// Copy this much of the old HTML.
+    Keep(u64)
+    /// Leave out this much of the old HTML.
+    Skip(u64)
+    /// Add new HTML.
+    Put(str)
+}
+
+@derive(Eq, Show)
+pub enum Change {
+    Full(str)
+    /// Applies only to the HTML of the version before.
+    Steps(Vec<Op>)
+}
+
+/// One render on its way to a browser.
+@derive(Eq, Show)
+pub struct Update {
+    pub sid: str
+    /// Goes up by one with each change, so the browser notices when it has missed one.
+    pub version: u64
+    pub change: Change
+}
+
+/// The JSON that `client.blood` reads: `{"v":1,"html":".."}` or `{"v":2,"ops":[12,-3,".."]}`.
+pub fn Update.data(u: Update) -> str {
+    match u.change {
+        .Full(html) => "{\"v\":${u.version},\"html\":${std.json.encode<str>(html)}}"
+        .Steps(ops) => {
+            let out = "{\"v\":${u.version},\"ops\":["
+            for i in 0..ops.len() {
+                if i > 0 { out.push(",") }
+                match ops[i] {
+                    .Keep(n) => out.push("$n")
+                    .Skip(n) => out.push("-$n")
+                    .Put(s) => out.push(std.json.encode<str>(s))
+                }
+            }
+            out.push("]}")
+            out
+        }
+    }
+}
+
+/// The smaller of the steps from `old` to `new`, and `new` itself.
+pub fn changes(old: str, new: str) -> Change {
+    let ops = steps(old, new)
+    let size: u64 = 0
+    for op in ops { size += if op is .Put(s) { s.len() + 3 } else { 6 } }
+    if size >= new.len() { .Full(new.clone()) } else { .Steps(ops) }
+}
+
+/// More tokens added and removed than this are not lined up: the whole stretch between the first
+/// and the last change is sent. It bounds the work at about `MAX_EDITS` squared, and the memory too.
+priv const MAX_EDITS: u64 = 400
+
+/// The steps that turn `old` into `new`. Myers' diff over tokens, each from one `<` to the next.
+pub fn steps(old: str, new: str) -> Vec<Op> {
+    let a = tokens(old)
+    let b = tokens(new)
+    let a_end = a.len() - 1
+    let b_end = b.len() - 1
+    let head: u64 = 0
+    while head < a_end && head < b_end && old[a[head]..a[head + 1]] == new[b[head]..b[head + 1]] { head += 1 }
+    while a_end > head && b_end > head && old[a[a_end - 1]..a[a_end]] == new[b[b_end - 1]..b[b_end]] {
+        a_end -= 1
+        b_end -= 1
+    }
+    let ops: Vec<Op> = []
+    if head > 0 { ops.push(.Keep(units(old[0..a[head]]))) }
+    // Runs of the same move become one step.
+    let i = head
+    let j = head
+    let moves = search(old, a[head..a_end + 1], new, b[head..b_end + 1])
+    let at: u64 = 0
+    while at < moves.len() {
+        let kind = moves[at]
+        let run: u64 = 0
+        while at < moves.len() && moves[at] == kind {
+            at += 1
+            run += 1
+        }
+        match kind {
+            .Both => {
+                ops.push(.Keep(units(old[a[i]..a[i + run]])))
+                i += run
+                j += run
+            }
+            .Old => {
+                ops.push(.Skip(units(old[a[i]..a[i + run]])))
+                i += run
+            }
+            .New => {
+                ops.push(.Put(new[b[j]..b[j + run]].clone()))
+                j += run
+            }
+        }
+    }
+    if a_end + 1 < a.len() { ops.push(.Keep(units(old[a[a_end]..old.len()]))) }
+    ops
+}
+
+/// One token taken from both sides, only from the old, or only from the new.
+@derive(Copy, Eq)
+priv enum Move { Both, Old, New }
+
+/// The shortest way from the old tokens to the new. `a` and `b` hold where each token starts, and
+/// where the last one ends.
+priv fn search(old: str, a: [u64], new: str, b: [u64]) -> Vec<Move> {
+    let n = (a.len - 1).to_i64()
+    let m = (b.len - 1).to_i64()
+    let mid = MAX_EDITS.to_i64() + 1
+    // `far[mid + k]` is how many old tokens the best path on diagonal `k` has used.
+    let far = Vec.filled<i64>(MAX_EDITS * 2 + 3, 0)
+    // What `far` held around the middle before each round, to walk the path back.
+    let before: Vec<Vec<i64>> = []
+    for d in 0..=MAX_EDITS {
+        let reach = d.to_i64()
+        before.push(far.slice((mid - reach - 1).to_u64(), (mid + reach + 2).to_u64()))
+        let k = -reach
+        while k <= reach {
+            let x = if goes_down(far, mid, k, reach) { far[(mid + k + 1).to_u64()] } else { far[(mid + k - 1).to_u64()] + 1 }
+            while x < n && x - k < m {
+                let i = x.to_u64()
+                let j = (x - k).to_u64()
+                if old[a[i]..a[i + 1]] != new[b[j]..b[j + 1]] { break }
+                x += 1
+            }
+            far[(mid + k).to_u64()] = x
+            if x >= n && x - k >= m { return walk_back(before, n, m) }
+            k += 2
+        }
+    }
+    let out = Vec.filled<Move>(a.len - 1, .Old)
+    for _ in 1..b.len { out.push(.New) }
+    out
+}
+
+/// Whether the best way onto diagonal `k` in round `reach` adds a new token, rather than drop an old one.
+priv fn goes_down(far: Vec<i64>, mid: i64, k: i64, reach: i64) -> bool {
+    k == -reach || (k != reach && far[(mid + k - 1).to_u64()] < far[(mid + k + 1).to_u64()])
+}
+
+priv fn walk_back(before: Vec<Vec<i64>>, n: i64, m: i64) -> Vec<Move> {
+    let out: Vec<Move> = []
+    let x = n
+    let y = m
+    for back in 0..before.len() {
+        let d = before.len() - 1 - back
+        let far = before[d]
+        let reach = d.to_i64()
+        if d == 0 { break }
+        let mid = reach + 1
+        let down = goes_down(far, mid, x - y, reach)
+        let k = if down { x - y + 1 } else { x - y - 1 }
+        let px = far[(mid + k).to_u64()]
+        // Where the path stood right after its one edit, before the tokens both sides share.
+        let sx = if down { px } else { px + 1 }
+        while x > sx {
+            out.push(.Both)
+            x -= 1
+            y -= 1
+        }
+        out.push(if down { .New } else { .Old })
+        x = px
+        y = px - k
+    }
+    while x > 0 {
+        out.push(.Both)
+        x -= 1
+    }
+    out.reverse()
+    out
+}
+
+/// Where each token of `html` starts, and where the last one ends.
+priv fn tokens(html: str) -> Vec<u64> {
+    let src: [u8] = html
+    let starts: Vec<u64> = [0]
+    for i in 1..src.len { if src[i] == '<' { starts.push(i) } }
+    if src.len > 0 { starts.push(src.len) }
+    starts
+}
+
+/// The length of `s` in UTF-16 units: one per character, two for those outside the BMP.
+priv fn units(s: str) -> u64 {
+    let src: [u8] = s
+    let n: u64 = 0
+    for i in 0..src.len {
+        if src[i] & 0xc0 != 0x80 { n += 1 }
+        if src[i] >= 0xf0 { n += 1 }
+    }
+    n
+}

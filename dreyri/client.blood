@@ -34,7 +34,21 @@ pub const CLIENT_JS: str = r##"(() => {
     while (at) { const next = at.nextSibling; at.remove(); at = next; }
   }
 
-  function render(html) {
+  // The HTML of the last update. A patch is steps from there: keep n, skip n (negative), or add text.
+  let html = "", version = 0;
+  function receive(u) {
+    if (u.ops) {
+      if (u.v <= version) return;
+      if (u.v !== version + 1) return connect(); // Missed one: a new stream starts with all of it.
+      let next = "", at = 0;
+      for (const op of u.ops) {
+        if (typeof op === "string") { next += op; continue; }
+        if (op > 0) next += html.slice(at, at + op);
+        at += Math.abs(op);
+      }
+      html = next;
+    } else html = u.html;
+    version = u.v;
     const t = document.createElement("template");
     t.innerHTML = html;
     children(root, t.content);
@@ -80,13 +94,18 @@ pub const CLIENT_JS: str = r##"(() => {
     el.reset();
   });
 
-  const stream = new EventSource("/_dreyri/stream?sid=" + encodeURIComponent(sid));
-  stream.addEventListener("render", (e) => render(e.data));
-  stream.onopen = () => root.setAttribute("data-online", "");
-  stream.onerror = () => {
-    root.removeAttribute("data-online");
-    // The browser retries a dropped stream itself. It gives up when the session is gone (410).
-    if (stream.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 1000);
-  };
+  let stream;
+  function connect() {
+    if (stream) stream.close();
+    stream = new EventSource("/_dreyri/stream?sid=" + encodeURIComponent(sid));
+    stream.addEventListener("render", (e) => receive(JSON.parse(e.data)));
+    stream.onopen = () => root.setAttribute("data-online", "");
+    stream.onerror = () => {
+      root.removeAttribute("data-online");
+      // The browser retries a dropped stream itself. It gives up when the session is gone (410).
+      if (stream.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 1000);
+    };
+  }
+  connect();
 })();
 "##
