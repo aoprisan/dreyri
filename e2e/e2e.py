@@ -175,7 +175,11 @@ def main():
             assert '"ops":' in last and len(last) < 400, last
             spy.evaluate("window.hide = true")
             spy.locator("li input").nth(10).check()
-            spy.wait_for_function("!window.hide")
+            # Not `wait_for_function`: its second look uses `eval`, which the page's CSP blocks.
+            for _ in range(100):
+                if not spy.evaluate("window.hide"): break
+                spy.wait_for_timeout(50)
+            assert not spy.evaluate("window.hide"), "no update arrived"
             spy.locator("li input").nth(5).check()
             expect(spy.locator("li.done span")).to_have_text(["👋 item 5", "👋 item 10", "👋 item 20"])
             assert '"html":' in spy.evaluate("updates.at(-1)")
