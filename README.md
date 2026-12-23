@@ -56,3 +56,5 @@ just test
 ```
 
 Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file. Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
+
+dreyri is [MIT licensed](LICENSE).

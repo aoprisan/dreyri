@@ -36,8 +36,7 @@ The feature that makes a demo worth showing: several people on one page.
 - Fuzz `run` with `blood test --fuzz` on message bodies: it never traps.
 
 ## 6. Release
-- Done: README with a short screen recording, a tutorial, CI.
-- A licence (Andrei picks it), then tag v0.1.0 on `main`. The tutorial's `package.blood` names that tag.
+- Done: README with a short screen recording, a tutorial, CI, the MIT licence and tag v0.1.0.
 - Submit to the awesome-blood lists.
 
 ## Not planned
