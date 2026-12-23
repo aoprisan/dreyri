@@ -26,9 +26,9 @@ def call(port, method, path, body=None, **headers):
     finally: c.close()
 
 def main():
-    os.environ["BOARD_TOKEN"] = "e2e"
+    os.environ["BOARD_TOKEN"] = os.environ["TICKETS_TOKEN"] = "e2e"
     folder = tempfile.TemporaryDirectory()  # For the guestbook's database.
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name), "words": start("words", 8086, folder.name), "board": start("board", 8087, folder.name)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name), "words": start("words", 8086, folder.name), "board": start("board", 8087, folder.name), "tickets": start("tickets", 8088, folder.name)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -392,6 +392,28 @@ def main():
             assert call(8087, "PUT", "/api/services/x", {"state": "x" * 1000001}, **key)[0] == 413
             for page in (one, two): assert page.evaluate("window.same")
             print("ok  what a script sends to the API shows in every open tab, without a reload")
+
+            every, new = tab("http://localhost:8088"), tab("http://localhost:8088/new")
+            new.click("form button"); expect(new.locator("#title-error")).to_have_text("Give the ticket a title")
+            new.fill("#title", "<b>Slow</b>"); new.fill("#text", "since 9:00"); new.click("form button")
+            expect(every.locator("#tickets a")).to_have_text("<b>Slow</b>")
+            new.click("#last"); expect(new.locator("h1")).to_have_text("<b>Slow</b>")
+            assert call(8088, "POST", "/api/tickets", {"title": "Disk is full"}, **key)[0] == 201
+            expect(every.locator("#tickets a")).to_have_text(["Disk is full", "<b>Slow</b>"])
+            new.click("text=In progress"); expect(every.locator("#t1 .state")).to_have_text("In progress")
+            other = tab("http://localhost:8088/tickets/1")
+            new.fill("#who", "Ada"); new.fill("#text", "see the log")
+            new.set_input_files("#log", {"name": "a.log", "mimeType": "text/plain", "buffer": b"GET / <i>3 s</i>"}); new.click("#say button")
+            expect(other.locator("#comments .text")).to_have_text(["see the log", "GET / <i>3 s</i>"])
+            expect(every.locator("#t1 small")).to_have_text("2 comments")
+            new.fill("#text", "a picture"); new.set_input_files("#log", {"name": "a.png", "mimeType": "image/png", "buffer": b"\xff\xfe"}); new.click("#say button")
+            expect(new.locator(".error")).to_have_text("That file is not text"); expect(new.locator("#text")).to_have_value("a picture")
+            assert call(8088, "PUT", "/api/tickets/1/state", {"state": "done"}, **key)[0] == 200
+            expect(other.locator("[aria-pressed=true]")).to_have_text("Done")
+            every.click("text=/^Done/"); expect(every.locator("#tickets li")).to_have_count(1)
+            every.go_back(); expect(every.locator("#tickets li")).to_have_count(2)
+            assert call(8088, "GET", "/api/tickets/1")[0] == 401
+            print("ok  a complete app: pages, a filter, comments with files, and an API, live in every tab")
 
             # The page itself comes from port 8087, so to port 8084 it is another site.
             j.evaluate("window.same = true"); j.click("#click"); expect(j.locator("#clicks")).to_have_text("1")

@@ -1,0 +1,106 @@
+/// The REST API, for scripts and other programs. Everything needs the token in `TICKETS_TOKEN`.
+///
+///     GET  /api/tickets               the newest tickets
+///     POST /api/tickets               {"title": "..", "text": ".."}
+///     GET  /api/tickets/{id}          one, with its comments
+///     PUT  /api/tickets/{id}/state    {"state": "open" | "doing" | "done"}
+namespace tickets
+
+@derive(std.Json)
+pub struct NewTicket { title: str, text: str = "" }
+
+@derive(std.Json)
+pub struct NewState { state: str }
+
+@derive(std.Json)
+pub struct Tickets { tickets: Vec<Ticket> }
+
+@derive(std.Json)
+pub struct Full { ticket: Ticket, comments: Vec<Comment> }
+
+@derive(Copy, Eq, Show)
+pub enum Refused { NoToken, NotFound, BadInput, NoDatabase }
+
+impl http.Status for Refused {
+    fn status(e: Self) -> u16 { match e { .NoToken => 401, .NotFound => 404, .BadInput => 422, .NoDatabase => 503 } }
+}
+
+@derive(http.Api)
+@http.api(prefix: "/api/tickets")
+pub service Api {
+    @http.get(path: "/")
+    @http.headers(auth: "Authorization")
+    fn list(auth: Option<str>) -> Tickets fails { Refused }
+
+    @http.post(path: "/", status: 201)
+    @http.headers(auth: "Authorization")
+    fn add(auth: Option<str>, body: NewTicket) -> Ticket fails { Refused }
+
+    @http.get(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    fn show(id: i64, auth: Option<str>) -> Full fails { Refused }
+
+    @http.put(path: "/{id}/state")
+    @http.headers(auth: "Authorization")
+    fn change(id: i64, auth: Option<str>, body: NewState) -> Ticket fails { Refused }
+}
+
+priv layer ApiLive(token: str): Api needs { sql.Db, dreyri.Topics, std.sys.Stdio } {
+    fn list(auth: Option<str>) -> Tickets fails { Refused } {
+        allow(token, auth ?? "")?
+        Tickets { tickets: all() catch { err => fail broken(err) } }
+    }
+
+    fn add(auth: Option<str>, body: NewTicket) -> Ticket fails { Refused } {
+        allow(token, auth ?? "")?
+        if refusal(body.title, body.text) != "" { fail Refused.BadInput }
+        create(body.title, body.text) catch { err => fail broken(err) }
+    }
+
+    fn show(id: i64, auth: Option<str>) -> Full fails { Refused } {
+        allow(token, auth ?? "")?
+        let found = one(id) catch { err => fail broken(err) }
+        let .Some(ticket) = found else { fail Refused.NotFound }
+        Full { ticket: ticket.clone(), comments: comments(id) catch { err => fail broken(err) } }
+    }
+
+    fn change(id: i64, auth: Option<str>, body: NewState) -> Ticket fails { Refused } {
+        allow(token, auth ?? "")?
+        if !is_state(body.state) { fail Refused.BadInput }
+        let moved = move_to(id, body.state) catch { err => fail broken(err) }
+        let .Some(ticket) = moved else { fail Refused.NotFound }
+        ticket.clone()
+    }
+}
+
+/// Takes as long for a token that is nearly right as for any other of that length.
+priv fn allow(token: str, auth: str) fails { Refused } {
+    if token == "" || !std.crypto.ct_eq(auth, "Bearer $token") { fail Refused.NoToken }
+}
+
+/// The client only hears that it didn't work. What went wrong is for the log.
+priv fn broken(err: sql.Error) -> Refused needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("tickets: the database refused ($err)")
+    Refused.NoDatabase
+}
+
+test "the API wants its token, and says what is wrong" {
+    provide { sql.sqlite.Memory } {
+        sql.exec_script(SCHEMA)?
+        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
+            for path in ["/api/tickets", "/api/tickets/1"] {
+                assert http.call_exchange(http.TestReq.get(path)).status == 401
+                assert http.call_exchange(http.TestReq.get(path).bearer("secre")).status == 401
+            }
+            for (title, status) in [("Mail is down", 201u16), ("  ", 422u16), ("t".repeat(101), 422u16)] {
+                assert http.call_exchange(http.TestReq.post("/api/tickets").bearer("secret").json(NewTicket { title: title.clone() })).status == status
+            }
+            assert http.call_exchange(http.TestReq.post("/api/tickets").bearer("secret").body_json("{")).status == 422
+            for (id, state, status) in [("1", "done", 200u16), ("1", "gone", 422u16), ("2", "done", 404u16), ("x", "done", 404u16)] {
+                assert http.call_exchange(http.TestReq.put("/api/tickets/$id/state").bearer("secret").json(NewState { state: state.clone() })).status == status
+            }
+            let shown = http.call_exchange(http.TestReq.get("/api/tickets/1").bearer("secret"))
+            assert (std.text.from_utf8_slice(shown.body) ?? "").contains("\"state\":\"done\"")
+        }
+    }
+}

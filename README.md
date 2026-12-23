@@ -55,6 +55,7 @@ just run notes    # http://localhost:8083, several pages
 just run guestbook # http://localhost:8085, kept in SQLite
 just run words    # http://localhost:8086, files from a form
 just run board    # http://localhost:8087, fed by scripts over a REST API
+just run tickets  # http://localhost:8088, a complete app: pages, SQLite, files and an API
 just test
 ```
 

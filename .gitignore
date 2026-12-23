@@ -10,4 +10,6 @@ __pycache__/
 words.json
 jobs.json
 uploads/
-board.db*
+board.json
+tickets.json
+uploads-tickets/

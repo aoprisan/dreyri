@@ -39,7 +39,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/bench_tests.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files), `board` (REST API with a token) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files), `board` (REST API with a token), `tickets` (a complete app that uses all of it) |
 | `e2e/jobs/` | An app for the browser checks of `Lane` |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
@@ -81,6 +81,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 - A layer that holds a view, such as `Topics.On(lane)`, can't be provided right inside a `fork`
   (`worker_violation`). Provide it in a function that the `fork` calls.
 - `sql.sqlite.Open` fails with `Busy` at once when another thread is opening the same file. Try again.
+- Blood's SQLite refuses a subquery that uses a column of the outer query (`Error.Usage`). Join, or keep a count.
 - `std.Json` refuses an object without a key for a `Vec` field, unless the field has a default (`= []`). An
   `Option` field may be missing.
 - `std.sys.Signals.open` only protects the thread that calls it and those it starts later. Open it before
