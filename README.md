@@ -4,6 +4,8 @@ Live web apps in [Blood](https://github.com/anomalyco/blood), written like Elm a
 You write a model, a message type, `update` and `view`. dreyri keeps each open tab in sync over
 server-sent events. No JavaScript to write.
 
+![Two people in a chat room. Each message appears in both windows at once.](docs/chat.gif)
+
 *Dreyri* is Old Norse for flowing blood.
 
 > **Experimental.** Blood is early pre-alpha, and so is this. Not for production.
@@ -53,4 +55,4 @@ just run notes    # http://localhost:8083, several pages
 just test
 ```
 
-See [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
+Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file. Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
