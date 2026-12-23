@@ -1,13 +1,13 @@
 """Browser checks against the built examples. Needs: pip install playwright && playwright install chromium
 Run with `just e2e`, which builds the examples first."""
-import subprocess, sys, time, urllib.request
+import http.client, json, re, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
-def start(name, port):
-    p = subprocess.Popen([str(BIN / name)], stderr=subprocess.DEVNULL)
+def start(name, port, cwd=None):
+    p = subprocess.Popen([str(BIN / name)], stderr=subprocess.DEVNULL, cwd=cwd)
     for _ in range(50):
         try:
             urllib.request.urlopen(f"http://localhost:{port}/").read(); return p
@@ -16,7 +16,8 @@ def start(name, port):
     p.kill(); sys.exit(f"{name} did not start")
 
 def main():
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084)}
+    folder = tempfile.TemporaryDirectory()  # For the guestbook's database.
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084), "guestbook": start("guestbook", 8085, folder.name)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -163,6 +164,26 @@ def main():
             expect(j.locator("#note")).to_have_text("slow is done")
             j.click("#later"); expect(j.locator("#note")).to_have_text("quick is done", timeout=2500)
             print("ok  answers and failures arrive without a click, also those of a tick")
+
+            g, h = tab("http://localhost:8085"), tab("http://localhost:8085")
+            def sign(page, name):
+                page.fill("#name", name)
+                expect(page.locator("form button")).to_be_enabled()
+                page.press("#name", "Enter")
+            sign(g, "<b>Ada</b>"); expect(h.locator("li")).to_have_text(["<b>Ada</b>"])
+            sign(h, "Alan"); expect(g.locator("li")).to_have_text(["Alan", "<b>Ada</b>"])
+            # A client that says "saved" by itself gets nothing announced.
+            c = http.client.HTTPConnection("localhost", 8085); c.request("GET", "/")
+            sid = re.search(r'data-sid="(\w+)"', c.getresponse().read().decode())[1]
+            for msg in ("Saved", {"Signed": {"name": "forged"}}, {"Save": {"name": "forged"}}):
+                c.request("POST", "/_dreyri/event", json.dumps({"msg": json.dumps(msg), "fields": []}), {"X-Dreyri-Session": sid})
+                r = c.getresponse(); r.read(); assert r.status == 204, (msg, r.status)
+            servers["guestbook"].kill(); servers["guestbook"].wait()
+            servers["guestbook"] = start("guestbook", 8085, folder.name)
+            expect(tab("http://localhost:8085").locator("li")).to_have_text(["Alan", "<b>Ada</b>"])
+            expect(g.locator("#dreyri[data-online]")).to_be_visible(timeout=20000)
+            expect(g.locator("li")).to_have_text(["Alan", "<b>Ada</b>"])
+            print("ok  names survive a restart, and new tabs see them")
 
             # Records every update, and can hide the next one from the client.
             spy = browser.new_page()

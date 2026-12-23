@@ -1,8 +1,8 @@
 # Tutorial: a guestbook
 
 You'll build a page where people leave their names, and everyone who has it open sees each new one
-appear. It takes one file and no JavaScript. You need Blood 0.0.19: run `just setup` in this
-repository, or see [Blood's own instructions](https://github.com/anomalyco/blood).
+appear. In the end the names are kept in a database. It takes one file and no JavaScript. You need
+Blood 0.0.19: run `just setup` in this repository, or see [Blood's own instructions](https://github.com/anomalyco/blood).
 
 ## 1. A new project
 
@@ -19,7 +19,7 @@ Package {
     version: "0.1.0"
     entry: "guestbook.main"
     deps: [
-        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", tag: "v0.1.0", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", tag: "v0.2.0", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
@@ -186,6 +186,192 @@ test "a long name is refused, and given back" {
 ```sh
 blood test
 ```
+
+## 6. Keep the names
+
+Restart the server, and every name is gone. Put them in SQLite, with Blood's own `sql.sqlite`. Add it
+to `package.blood`, and run `blood pkg lock` again:
+
+```blood
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+```
+
+and to its `grants`:
+
+```blood
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+```
+
+`update` can't use a database: it only changes the model, and all tabs share the thread it runs on. So
+it asks another thread to, with `fx.ask(msg, otherwise)`. The answer arrives in `update` as one more
+message, or `otherwise` does when the work failed. That makes for more kinds of message:
+
+```blood
+@derive(std.Json)
+pub enum Msg {
+    Sign
+    /// Published to everyone, the tab that signed included.
+    Signed { name: str }
+    /// For `Work`: reads the names. The answer is `Loaded`.
+    Load
+    Loaded { names: Vec<str> }
+    NotLoaded
+    /// For `Work`: adds a name. The answer is `Saved`.
+    Save { name: str }
+    Saved
+    NotSaved
+}
+```
+
+The model remembers the name that is on its way:
+
+```blood
+/// Names shown, the newest first.
+priv const SHOWN: u64 = 200
+
+/// `draft` and `problem` are the name that was refused, and why. `saving` is the name on its way to the
+/// database.
+@derive(Default)
+pub struct Book { names: Vec<str>, draft: str, problem: str, saving: str }
+```
+
+A tab now asks for the names when it opens. `Sign` asks to save the name, and only once it is saved does
+everyone hear of it. `start` and `update` become:
+
+```blood
+    fn start(mut _m: Book, mut fx: dreyri.Effects<Msg>) {
+        fx.subscribe("signatures")
+        fx.ask(Msg.Load, Msg.NotLoaded)
+    }
+
+    fn update(mut m: Book, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Sign => {
+                let name = input.get("name").trim()
+                m.problem = refusal(name, m.saving)
+                m.draft = if m.problem == "" { "" } else { name.clone() }
+                if m.problem == "" {
+                    m.saving = name.clone()
+                    fx.ask(Msg.Save { name }, Msg.NotSaved)
+                }
+            }
+            // A client can send this too, so it carries no name: only one that is being saved goes out.
+            .Saved => if m.saving != "" {
+                fx.publish("signatures", Msg.Signed { name: m.saving.clone() })
+                m.saving = ""
+            }
+            .NotSaved => if m.saving != "" {
+                m.problem = "Your name could not be saved. Try again"
+                m.draft = m.saving.clone()
+                m.saving = ""
+            }
+            .Signed(name) => {
+                let names: Vec<str> = [name.clone()]
+                for old in m.names { if names.len() < SHOWN { names.push(old.clone()) } }
+                m.names = names
+            }
+            .Loaded(names) => m.names = names.clone()
+            .NotLoaded => m.problem = "The names could not be read"
+            .Load | .Save(_) => {}
+        }
+    }
+```
+
+Look at `Saved` again. It would be shorter to let it carry the name, and publish that. But a client can
+send `Saved` as well, with any name in it, and everyone would see a name that was never saved.
+
+Now the work itself. This goes below the `impl`:
+
+```blood
+/// Why `name` can't be saved, or `""`.
+priv fn refusal(name: str, saving: str) -> str {
+    if name == "" { return "Write your name first" }
+    if name.len() > 40 { return "That name is too long" }
+    if saving != "" { return "Still saving the last one" }
+    ""
+}
+
+@derive(sql.Row)
+priv struct Row { name: str }
+
+/// The work for one message, on the thread of the database.
+priv fn work_on(msg: Msg) -> Option<Msg> needs { sql.Db } fails { sql.Error } {
+    match msg {
+        .Load => {
+            let names: Vec<str> = []
+            for row in sql.query_as<Row>("SELECT name FROM names ORDER BY id DESC LIMIT ?", [sql.int(SHOWN.to_i64())])? { names.push(row.name.clone()) }
+            .Some(Msg.Loaded { names })
+        }
+        .Save(name) => {
+            let _ = sql.exec("INSERT INTO names(name) VALUES(?)", [sql.text(name)])?
+            .Some(Msg.Saved)
+        }
+        _ => .None
+    }
+}
+
+priv layer Database: dreyri.Work needs { sql.Db, std.sys.Stdio } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        let answer = work_on(msg) catch {
+            err => { std.sys.Stdio.eprintln("guestbook: the database refused ($err)"); return .None }
+        }
+        if answer is .Some(a) { .Some(std.json.encode<Msg>(a)) } else { .None }
+    }
+}
+
+/// Opens the database here, because `sql.Db` can't cross a `fork`, and does the jobs
+/// until the lane is closed.
+priv fn keep(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
+    defer lane.abandon()
+    try {
+        provide { sql.sqlite.Open("guestbook.db", .{}), Database } {
+            sql.exec_script("CREATE TABLE IF NOT EXISTS names(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+            lane.run()
+        }
+    } catch {
+        err => std.sys.Stdio.eprintln("guestbook: could not open guestbook.db ($err)")
+    }
+}
+```
+
+`Database` turns messages into JSON and back, and `work_on` is where the SQL is. The `?` in it keeps a
+name from being read as SQL.
+
+Last, `main` starts the thread that calls `keep`, next to the server. The `Lane` connects the two:
+
+```blood
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, App.Live(dreyri.Store.new<Book>()) } {
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork { keep(lane) }
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            dreyri.serve_with(8085, lane)?
+        }
+    }
+}
+```
+
+Sign, stop the server, and start it again: the names are still there. They are in `guestbook.db`.
+
+`work_on` can be tested with a database in memory:
+
+```blood
+test "names come back from the database, the newest first" {
+    provide { sql.sqlite.Memory } {
+        sql.exec_script("CREATE TABLE names(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+        for name in ["Ada", "x'); DROP TABLE names; --"] { assert work_on(Msg.Save { name: name.clone() })? is .Some(.Saved) }
+        let .Some(.Loaded(names)) = work_on(Msg.Load)? else { assert false; return }
+        assert names == ["x'); DROP TABLE names; --", "Ada"]
+    }
+}
+```
+
+The finished app is [`examples/guestbook`](../examples/guestbook/main.blood).
 
 ## Where to go next
 

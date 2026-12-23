@@ -35,7 +35,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/bench_tests.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both) |
 | `e2e/jobs/` | An app for the browser checks of `Lane` |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 

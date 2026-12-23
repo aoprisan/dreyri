@@ -1,9 +1,10 @@
 Workspace {
-    members: ["dreyri", "examples/counter", "examples/todo", "examples/chat", "examples/notes", "e2e/jobs"]
+    members: ["dreyri", "examples/counter", "examples/todo", "examples/chat", "examples/notes", "examples/guestbook", "e2e/jobs"]
     toolchain: "0.0.19"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
     ]
 }

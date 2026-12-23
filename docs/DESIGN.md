@@ -92,7 +92,8 @@ What it costs:
 - `sql.Db` is not `shareable`, so the worker opens the database itself, inside its `fork`.
 - With one worker, a slow job holds up every job behind it: a save behind the 1.5 s job took 1.5 s.
 - `sql.sqlite.Open` uses `synchronous = NORMAL`: losing power (not a crash) can lose the last saves.
-- A client can send any `Msg`, so also one meant as an answer. It only reaches that client's own
+- A client can send any `Msg`, so also one meant as an answer. An answer that leads to a `publish`
+  should carry nothing: `Saved` in `examples/guestbook` publishes the name the model was saving. It only reaches that client's own
   `update`, and never the worker: only `fx.ask` does.
 
 ## Known limits

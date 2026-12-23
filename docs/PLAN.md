@@ -54,7 +54,7 @@ The spike is done: a database can work on its own thread (see the design).
 - Done when: the engine's part has Blood tests, `just fuzz` covers it, and a browser check shows that
   other tabs stay quick while a job is slow.
 
-## 8. A guestbook that lasts
+## 8. A guestbook that lasts (done)
 - `examples/guestbook` on SQLite (`sql.sqlite`): names survive a restart, and a new tab sees them.
 - The tutorial gets a section on it.
 - Done when: a browser check restarts the server and finds the names.
@@ -63,7 +63,7 @@ The spike is done: a database can work on its own thread (see the design).
 - A guide: TLS proxy, `Options.address_header`, session ids kept out of the proxy's logs, backups.
 - The scroll position comes back when going back.
 - A click refused by the rate limit is not lost without a sign.
-- Tag v0.2.0.
+- Tag v0.2.0. The tutorial's `package.blood` already names that tag, so merge to `main` and tag together.
 
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

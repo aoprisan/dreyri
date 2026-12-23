@@ -52,9 +52,10 @@ just run counter  # http://localhost:8080
 just run todo     # http://localhost:8081
 just run chat     # http://localhost:8082, in two tabs
 just run notes    # http://localhost:8083, several pages
+just run guestbook # http://localhost:8085, kept in SQLite
 just test
 ```
 
-Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file. Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
+Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file, kept in a database. Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
 
 dreyri is [MIT licensed](LICENSE).

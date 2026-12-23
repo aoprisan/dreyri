@@ -1,4 +1,7 @@
 bin/
+*.db
+*.db-shm
+*.db-wal
 .blood/
 .claude/skills/blood/
 .claude/settings.local.json

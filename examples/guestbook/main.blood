@@ -1,0 +1,165 @@
+/// The guestbook of the tutorial, kept in SQLite: names survive a restart, and a new tab sees them.
+/// It writes `guestbook.db` in the folder it is started in.
+namespace guestbook
+
+/// Names shown, the newest first.
+priv const SHOWN: u64 = 200
+
+/// `draft` and `problem` are the name that was refused, and why. `saving` is the name on its way to the
+/// database.
+@derive(Default)
+pub struct Book { names: Vec<str>, draft: str, problem: str, saving: str }
+
+@derive(std.Json)
+pub enum Msg {
+    Sign
+    /// Published to everyone, the tab that signed included.
+    Signed { name: str }
+    /// For `Work`: reads the names. The answer is `Loaded`.
+    Load
+    Loaded { names: Vec<str> }
+    NotLoaded
+    /// For `Work`: adds a name. The answer is `Saved`.
+    Save { name: str }
+    Saved
+    NotSaved
+}
+
+impl dreyri.Live<Msg> for Book {
+    fn title(_m: Book) -> str { "Guestbook" }
+
+    fn style(_m: Book) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:30rem}form{display:grid;gap:.5rem;justify-items:start}input,button{font:inherit;padding:.3em .6em}.error{color:#b91c1c;margin:0}" }
+
+    fn start(mut _m: Book, mut fx: dreyri.Effects<Msg>) {
+        fx.subscribe("signatures")
+        fx.ask(Msg.Load, Msg.NotLoaded)
+    }
+
+    fn update(mut m: Book, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Sign => {
+                let name = input.get("name").trim()
+                m.problem = refusal(name, m.saving)
+                m.draft = if m.problem == "" { "" } else { name.clone() }
+                if m.problem == "" {
+                    m.saving = name.clone()
+                    fx.ask(Msg.Save { name }, Msg.NotSaved)
+                }
+            }
+            // A client can send this too, so it carries no name: only one that is being saved goes out.
+            .Saved => if m.saving != "" {
+                fx.publish("signatures", Msg.Signed { name: m.saving.clone() })
+                m.saving = ""
+            }
+            .NotSaved => if m.saving != "" {
+                m.problem = "Your name could not be saved. Try again"
+                m.draft = m.saving.clone()
+                m.saving = ""
+            }
+            .Signed(name) => {
+                let names: Vec<str> = [name.clone()]
+                for old in m.names { if names.len() < SHOWN { names.push(old.clone()) } }
+                m.names = names
+            }
+            .Loaded(names) => m.names = names.clone()
+            .NotLoaded => m.problem = "The names could not be read"
+            .Load | .Save(_) => {}
+        }
+    }
+
+    fn view(m: Book, mut v: dreyri.View<Msg>) {
+        v.leaf("h1", [], "Guestbook")
+        v.form([], Msg.Sign, { mut v =>
+            v.field([], name: "name", label: "Your name", value: m.draft.clone(), error: m.problem.clone())
+            v.leaf("button", [], "Sign")
+        })
+        v.el("ul", [], { mut v => for name in m.names { v.leaf("li", [], name) } })
+    }
+}
+
+/// Why `name` can't be saved, or `""`.
+priv fn refusal(name: str, saving: str) -> str {
+    if name == "" { return "Write your name first" }
+    if name.len() > 40 { return "That name is too long" }
+    if saving != "" { return "Still saving the last one" }
+    ""
+}
+
+@derive(sql.Row)
+priv struct Row { name: str }
+
+/// The work for one message, on the thread of the database.
+priv fn work_on(msg: Msg) -> Option<Msg> needs { sql.Db } fails { sql.Error } {
+    match msg {
+        .Load => {
+            let names: Vec<str> = []
+            for row in sql.query_as<Row>("SELECT name FROM names ORDER BY id DESC LIMIT ?", [sql.int(SHOWN.to_i64())])? { names.push(row.name.clone()) }
+            .Some(Msg.Loaded { names })
+        }
+        .Save(name) => {
+            let _ = sql.exec("INSERT INTO names(name) VALUES(?)", [sql.text(name)])?
+            .Some(Msg.Saved)
+        }
+        _ => .None
+    }
+}
+
+priv layer Database: dreyri.Work needs { sql.Db, std.sys.Stdio } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        let answer = work_on(msg) catch {
+            err => { std.sys.Stdio.eprintln("guestbook: the database refused ($err)"); return .None }
+        }
+        if answer is .Some(a) { .Some(std.json.encode<Msg>(a)) } else { .None }
+    }
+}
+
+/// Opens the database here, because `sql.Db` can't cross a `fork`, and does the jobs
+/// until the lane is closed.
+priv fn keep(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
+    defer lane.abandon()
+    try {
+        provide { sql.sqlite.Open("guestbook.db", .{}), Database } {
+            sql.exec_script("CREATE TABLE IF NOT EXISTS names(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+            lane.run()
+        }
+    } catch {
+        err => std.sys.Stdio.eprintln("guestbook: could not open guestbook.db ($err)")
+    }
+}
+
+@derive(dreyri.App)
+priv struct App { model: Book, msg: Msg }
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, App.Live(dreyri.Store.new<Book>()) } {
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork { keep(lane) }
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            dreyri.serve_with(8085, lane)?
+        }
+    }
+}
+
+priv fn signed() -> dreyri.Input { dreyri.Input { fields: [dreyri.Field { name: "name", value: "Ada" }] } }
+
+test "a name that could not be saved is given back" {
+    let m: Book = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Sign, signed(), mut fx)
+    assert m.saving == "Ada" && m.problem == ""
+    dreyri.Live.update(mut m, Msg.NotSaved, dreyri.Input {}, mut fx)
+    assert m.saving == "" && m.draft == "Ada" && m.problem != ""
+}
+
+test "names come back from the database, the newest first" {
+    provide { sql.sqlite.Memory } {
+        sql.exec_script("CREATE TABLE names(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
+        for name in ["Ada", "x'); DROP TABLE names; --"] { assert work_on(Msg.Save { name: name.clone() })? is .Some(.Saved) }
+        let .Some(.Loaded(names)) = work_on(Msg.Load)? else { assert false; return }
+        assert names == ["x'); DROP TABLE names; --", "Ada"]
+    }
+}
