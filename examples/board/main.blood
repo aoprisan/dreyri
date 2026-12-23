@@ -1,0 +1,253 @@
+/// A board with the state of some services. Scripts report over a REST API, and every open page shows it at once:
+///
+///     BOARD_TOKEN=secret just run board
+///     curl -X PUT localhost:8087/api/services/mail -H 'Authorization: Bearer secret' -d '{"state":"down"}'
+///
+/// It writes `board.db` in the folder it is started in.
+namespace board
+
+/// Services on the board. More are refused, so a script gone wrong can't fill the disk.
+priv const MOST: i64 = 100
+
+@derive(Default, std.Json)
+pub struct Board { services: Vec<Service>, problem: str }
+
+@derive(std.Json, sql.Row)
+pub struct Service { name: str, state: str }
+
+@derive(std.Json)
+pub enum Msg {
+    /// For `Work`: reads the board. The answer is `Loaded`.
+    Load
+    Loaded { services: Vec<Service> }
+    /// Published by the API.
+    Changed { service: Service }
+    /// The button.
+    Clear
+    /// For `Work`: removes what works. The answer is `Emptied`.
+    Empty
+    Emptied
+    /// Published to all: read again.
+    Reload
+    Failed
+}
+
+impl dreyri.Live<Msg> for Board {
+    fn title(m: Board) -> str {
+        let down: u64 = 0
+        for s in m.services { if s.state != "up" { down += 1 } }
+        if down == 0 { "All up" } else { "$down not up" }
+    }
+    fn style(_m: Board) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:30rem;padding:0 1rem}button{font:inherit}li[data-state=up]{color:#15803d}li:not([data-state=up]){color:#b91c1c}" }
+
+    fn start(mut _m: Board, mut fx: dreyri.Effects<Msg>) {
+        fx.subscribe("board")
+        fx.ask(Msg.Load, Msg.Failed)
+    }
+
+    fn update(mut m: Board, msg: Msg, _input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Loaded(services) => { m.services = services.clone(); m.problem = "" }
+            .Changed(service) => {
+                m.services.retain { s => s.name != service.name }
+                m.services.push(service.clone())
+                m.services.sort_by_key { s => s.name.clone() }
+            }
+            .Clear => fx.ask(Msg.Empty, Msg.Failed)
+            .Emptied => fx.publish("board", Msg.Reload)
+            .Reload => fx.ask(Msg.Load, Msg.Failed)
+            .Failed => m.problem = "The board could not be read"
+            .Load | .Empty => {}
+        }
+    }
+
+    fn view(m: Board, mut v: dreyri.View<Msg>) {
+        v.leaf("h1", [], "Services")
+        if m.problem != "" { v.leaf("p", [("role", "alert")], m.problem) }
+        v.el("ul", [], { mut v => for s in m.services { v.leaf("li", [("data-state", s.state.clone())], "${s.name}: ${s.state}") } })
+        v.button([], "Remove those that are up", Msg.Clear)
+    }
+}
+
+@derive(std.Json)
+pub struct Report { state: str }
+
+@derive(std.Json)
+pub struct All { services: Vec<Service> }
+
+@derive(Copy, Eq, Show)
+pub enum Refused { NoToken, BadState, BadName, BoardFull, NoDatabase }
+
+impl http.Status for Refused {
+    fn status(e: Self) -> u16 {
+        match e { .NoToken => 401, .BadState | .BadName => 422, .BoardFull => 409, .NoDatabase => 503 }
+    }
+}
+
+@derive(http.Api)
+@http.api(prefix: "/api/services")
+pub service Api {
+    @http.get(path: "/")
+    @http.headers(auth: "Authorization")
+    fn all(auth: Option<str>) -> All fails { Refused }
+
+    /// The same call twice leaves the same board, so a script can repeat one that got no answer.
+    @http.put(path: "/{name}")
+    @http.headers(auth: "Authorization")
+    fn report(name: str, auth: Option<str>, body: Report) -> Service fails { Refused }
+}
+
+priv layer ApiLive(token: str): Api needs { sql.Db, dreyri.Topics, std.sys.Stdio } {
+    fn all(auth: Option<str>) -> All fails { Refused } {
+        allow(token, auth ?? "")?
+        All { services: read() catch { err => fail broken(err) } }
+    }
+
+    fn report(name: str, auth: Option<str>, body: Report) -> Service fails { Refused } {
+        allow(token, auth ?? "")?
+        if name.len() > 40 { fail Refused.BadName }
+        if body.state != "up" && body.state != "down" && body.state != "slow" { fail Refused.BadState }
+        let service = Service { name: name.clone(), state: body.state.clone() }
+        let kept = write(service) catch { err => fail broken(err) }
+        if !kept { fail Refused.BoardFull }
+        dreyri.publish("board", Msg.Changed { service: service.clone() })
+        service
+    }
+}
+
+/// The client only hears that it didn't work. What went wrong is for the log.
+priv fn broken(err: sql.Error) -> Refused needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("board: the database refused ($err)")
+    Refused.NoDatabase
+}
+
+/// Takes as long for a token that is nearly right as for any other of that length.
+priv fn allow(token: str, auth: str) fails { Refused } {
+    if token == "" || !std.crypto.ct_eq(auth, "Bearer $token") { fail Refused.NoToken }
+}
+
+priv fn read() -> Vec<Service> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Service> = []
+    for row in sql.query_as<Service>("SELECT name, state FROM services ORDER BY name", [])? { out.push(row.clone()) }
+    out
+}
+
+/// Whether there was room for it.
+priv fn write(s: Service) -> bool needs { sql.Db } fails { sql.Error } {
+    let done = sql.exec("INSERT INTO services(name, state) SELECT ?1, ?2 WHERE (SELECT count(*) FROM services WHERE name <> ?1) < ?3 ON CONFLICT(name) DO UPDATE SET state = excluded.state", [sql.text(s.name), sql.text(s.state), sql.int(MOST)])?
+    done > 0
+}
+
+priv layer Database: dreyri.Work needs { sql.Db, std.sys.Stdio } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        match msg {
+            .Load => {
+                let services = read() catch { err => { let _ = broken(err); return .None } }
+                .Some(std.json.encode<Msg>(Msg.Loaded { services }))
+            }
+            .Empty => {
+                let _ = sql.exec("DELETE FROM services WHERE state = 'up'", []) catch { err => { let _ = broken(err); return .None } }
+                .Some(std.json.encode<Msg>(Msg.Emptied))
+            }
+            _ => .None
+        }
+    }
+}
+
+priv const SCHEMA: str = "CREATE TABLE IF NOT EXISTS services(name TEXT PRIMARY KEY, state TEXT NOT NULL)"
+
+/// Works for the pages until the lane is closed.
+priv fn work(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
+    defer lane.abandon()
+    for _ in 0..TRIES {
+        try {
+            provide { sql.sqlite.Open("board.db", .{}), Database } {
+                sql.exec_script(SCHEMA)?
+                lane.run()
+                return
+            }
+        } catch {
+            sql.Error.Busy => nap()
+            err => { let _ = broken(err); return }
+        }
+    }
+}
+
+/// Answers the API until the lane is closed. It has a connection of its own: SQLite lets one of them write at a
+/// time, and the other waits for it.
+priv fn answer(lane: dreyri.Lane, token: str) needs { std.sys.Fs, std.sys.Stdio } {
+    for _ in 0..TRIES {
+        if answered(lane, token) { return }
+        nap()
+    }
+}
+
+/// `false` when the database was busy.
+priv fn answered(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        provide { sql.sqlite.Open("board.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.App } {
+            sql.exec_script(SCHEMA)?
+            lane.run_api() catch { err => std.sys.Stdio.eprintln("board: the routes of the API clash (${std.text.show(err)})") }
+        }
+    } catch {
+        sql.Error.Busy => return false
+        err => { let _ = broken(err) }
+    }
+    true
+}
+
+/// Opening doesn't wait while the other thread opens or makes the same file: it fails with `Busy`.
+priv const TRIES: u64 = 500
+
+priv fn nap() {
+    let never = std.sync.WaitFlag.new()
+    let _ = never.wait_timeout(10_000_000)
+    never.close()
+}
+
+@derive(dreyri.KeptApp)
+priv struct App { model: Board, msg: Msg }
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, App.Live(dreyri.Store.new<Board>()) } {
+        let token = std.sys.Env.var("BOARD_TOKEN") ?? ""
+        if token == "" { std.sys.Stdio.eprintln("BOARD_TOKEN is not set, so the API refuses everyone") }
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork { work(lane) }
+            defer std.tasks.Task.join_ok(move worker)
+            let api = fork { answer(lane, token) }
+            defer std.tasks.Task.join_ok(move api)
+            defer lane.close()
+            std.sys.Stdio.eprintln("http://localhost:8087")
+            dreyri.serve_with(8087, lane, dreyri.Options { keep: "board.json", api: "/api" })?
+        }
+    }
+}
+
+test "the API wants its token, and keeps the board small" {
+    provide { sql.sqlite.Memory } {
+        sql.exec_script(SCHEMA)?
+        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
+            for auth in ["Bearer ", "Bearer secre", "Bearer secret2", "secret", "x"] {
+                assert http.call_exchange(http.TestReq.get("/api/services").header("Authorization", auth)).status == 401
+            }
+            assert http.call_exchange(http.TestReq.get("/api/services")).status == 401
+            for i in 0..MOST { assert put("s$i", "up") == 200 }
+            assert put("one-more", "up") == 409
+            assert put("s1", "down") == 200
+            assert put("s1", "'; DROP TABLE services") == 422
+            assert put("s2", "") == 422
+        }
+        assert read()?.len() == MOST.to_u64()
+        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive(""), Api.App, http.Exchange.FromApp } {
+            assert http.call_exchange(http.TestReq.get("/api/services").header("Authorization", "Bearer ")).status == 401
+        }
+    }
+}
+
+priv fn put(name: str, state: str) -> u16 needs { http.Exchange } {
+    http.call_exchange(http.TestReq.put("/api/services/$name").bearer("secret").json(Report { state: state.clone() })).status
+}

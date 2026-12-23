@@ -10,3 +10,4 @@ __pycache__/
 words.json
 jobs.json
 uploads/
+board.db*

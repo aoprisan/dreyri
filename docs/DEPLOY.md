@@ -76,6 +76,7 @@ server {
         proxy_pass http://127.0.0.1:8085;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_buffering off;
     }
@@ -143,6 +144,23 @@ A new version of dreyri with another browser script makes all tabs reload.
 
 A job that takes longer than 10 seconds is not waited for: its page gets the message for when there is no
 answer. The process itself ends once that job is done.
+
+## A REST API
+
+With `Options.api`, requests below that path go to the app's API: see `examples/board`.
+
+- **Everybody who reaches the page reaches the API.** Check a token in each handler, compare it with
+  `std.crypto.ct_eq`, and give it to the app in an environment variable. With systemd that is
+  `EnvironmentFile=/etc/board.env`, a file that only root can read. An empty token has to refuse everyone.
+- Don't write the `Authorization` header to the proxy's logs. The configurations above don't: Caddy leaves
+  its value out by itself, and the nginx format doesn't name it.
+- Set `Options.address_header`, or one client can take all 64 places. From then on each address has 16
+  (`Options.api_calls_per_address`). What is over that gets a 429 or 503 with `Retry-After`: clients should wait
+  and try again.
+- A restart waits up to ten seconds for calls that run. A client whose call was cut off can't know whether it
+  had its effect, so prefer calls that can be repeated, such as `PUT /api/services/mail`.
+- Browsers can't change anything through it from another site, unless you set `Options.api_other_sites`.
+- Each call that publishes renders every tab that listens: with 5,000 tabs, about 50 ms of the server's time.
 
 ## Files
 

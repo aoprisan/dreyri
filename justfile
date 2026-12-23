@@ -28,7 +28,7 @@ check:
 # Lint findings in this repository only (dependencies are filtered out). Advice passes, warnings fail.
 lint:
     @out=$(blood lint 2>&1); code=$?; \
-        ours=$(printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|chat|notes|guestbook|words|jobs|examples|e2e)'); \
+        ours=$(printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|chat|notes|guestbook|words|board|jobs|examples|e2e)'); \
         if [ $code -ne 0 ]; then printf '%s\n' "${ours:-$out}"; echo "lint: failed"; exit 1; fi; \
         echo "${ours:-lint: clean}"
 
@@ -44,6 +44,7 @@ build:
     blood build notes.main -o bin/notes
     blood build guestbook.main -o bin/guestbook
     blood build words.main -o bin/words
+    blood build board.main -o bin/board
     blood build jobs.main -o bin/jobs
 
 # Browser checks (needs: pip install playwright && playwright install chromium)

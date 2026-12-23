@@ -206,7 +206,7 @@ impl Live<TMsg> for Joiner {
 }
 
 @derive(App)
-priv struct JApp { model: Joiner, msg: TMsg }
+pub struct JApp { model: Joiner, msg: TMsg }
 
 test "start and tick can publish too" {
     provide { JApp.Live(Store.new<Joiner>()) } {

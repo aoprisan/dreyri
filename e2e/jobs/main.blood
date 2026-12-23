@@ -1,4 +1,4 @@
-/// For the browser checks: work that is slow, work that fails, and work asked for in `tick`.
+/// For the browser checks: work that is slow, work that fails, work asked for in `tick`, and a slow API.
 namespace jobs
 
 @derive(Default, std.Json)
@@ -16,6 +16,8 @@ pub enum Msg {
 
 impl dreyri.Live<Msg> for Page {
     fn title(_m: Page) -> str { "Jobs" }
+
+    fn start(mut _m: Page, mut fx: dreyri.Effects<Msg>) { fx.subscribe("clicks") }
 
     fn update(mut m: Page, msg: Msg, _input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
         match msg {
@@ -45,16 +47,35 @@ impl dreyri.Live<Msg> for Page {
 @derive(dreyri.KeptApp)
 priv struct App { model: Page, msg: Msg }
 
+priv fn sleep(ns: u64) {
+    let never = std.sync.WaitFlag.new()
+    let _ = never.wait_timeout(ns)
+    never.close()
+}
+
+/// `POST /api/click/{ms}` takes that long, and then counts as a click in every tab.
+priv layer Api: http.App needs { dreyri.Topics } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/api/click/{ms}", 0)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return move res }
+        let ms = std.text.parse_u64(req.param(0) ?? "") ?? 0
+        if ms > 20_000 { return http.Response.status(422) }
+        if ms > 0 { sleep(ms.saturating_mul(1_000_000)) }
+        dreyri.publish("clicks", Msg.Click)
+        http.Response.text(200, "clicked")
+    }
+}
+
+priv fn answer(lane: dreyri.Lane) {
+    provide { dreyri.Topics.On(lane), Api } { let _ = try lane.run_api() }
+}
+
 priv layer Worker: dreyri.Work {
     fn work(job: str) -> Option<str> {
         let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
         let .Start(name) = msg else { return .None }
         if name == "bad" { return .None }
-        if name == "slow" {
-            let never = std.sync.WaitFlag.new()
-            let _ = never.wait_timeout(2_000_000_000)
-            never.close()
-        }
+        if name == "slow" { sleep(2_000_000_000) }
         .Some(std.json.encode<Msg>(Msg.Answer { text: "$name is done" }))
     }
 }
@@ -70,8 +91,10 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             }
             // `worker` has to be joined, also when serving fails.
             defer std.tasks.Task.join_ok(move worker)
+            let api = fork { answer(lane) }
+            defer std.tasks.Task.join_ok(move api)
             defer lane.close()
-            dreyri.serve_with(8084, lane, dreyri.Options { keep: "jobs.json" })?
+            dreyri.serve_with(8084, lane, dreyri.Options { keep: "jobs.json", api: "/api", address_header: "X-Forwarded-For", api_calls_per_address: 4 })?
         }
     }
 }

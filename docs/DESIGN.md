@@ -177,13 +177,43 @@ What a real version has to deal with:
   job would too. The pages themselves did not: one loaded in 0.5 ms meanwhile.
 - **Too many calls are refused, not queued.** Of 100 at once behind the slow one, 65 were answered and 35 got
   503 with `Retry-After: 1`. The limit of 64 is for everyone together, so one client can use it up.
-- **A stop cuts off a slow call.** After SIGTERM the server waits half a second (`drain_ms`). A call that needed
-  1.3 s more lost its connection, while its handler still ran to the end. Its client can't know that.
+- **A stop cuts off a call that runs.** Blood closes its connection as soon as it stops serving, whatever
+  `drain_ms` says, while the handler still runs to the end. The client can't know that.
 - **JSON is accepted whatever `Content-Type` says**, also none. A page of another site can send such a request
   without asking first. A token in a header prevents that, and so does looking at `Sec-Fetch-Site`.
 - Every route needs an id of its own, also those that one handler serves (`DuplicateRouteId`).
 
 Not tried: an API behind the proxies of the guide, large answers, and streams.
+
+## The REST API
+
+- **A line and a thread of its own.** In the spike calls waited among the jobs of the pages, so a slow one held
+  them up. The price is a second connection to the database.
+- **Routes belong to the app's thread.** The server knows `/api/*rest`. `http.dispatch` finds the rest in
+  `Lane.run_api`, so any `http.App` works, and the database stays on its thread.
+- **Published messages go through the engine in groups.** All that have come in by then are carried out, up to 100,
+  and then each tab is rendered once. There is no timer: a single one goes out at once, and the busier the server,
+  the larger the groups. A tab therefore doesn't show every step in between.
+- **An API of another process is possible later.** Handlers know `dreyri.Topics` and nothing else of the pages.
+- **Refusing before queueing:** 503 when nobody would answer or 64 calls wait, 429 when one address has its share.
+  The second needs `Options.address_header`, as the limit on sessions does.
+- **`Sec-Fetch-Site` decides whether another site is calling**, and `Origin` when a browser doesn't send it.
+  `GET` passes, because the other site can't read the answer: a `GET` must not change anything.
+- **A stop first waits for the calls**, at most ten seconds, in the tick. Pages go on meanwhile.
+
+One post reaches every tab that listens, so what it costs grows with them. The guestbook, 100 posts from 20
+clients at once, on one Linux machine with simulated tabs:
+
+| Open tabs | Last tab has all, each post on its own | In groups | Longest wait of another request | In groups |
+|---|---|---|---|---|
+| 1,000 | 1.2 s | 0.28 s | 0.28 s | 0.05 s |
+| 5,000 | 6.3 s | 1.4 s | 1.6 s | 0.24 s |
+
+A single post reached 5,000 tabs in 80 ms, with and without groups.
+
+Two connections to one SQLite file wrote side by side for 15 s (57,000 calls, 1,200 clicks) without a refusal.
+**Opening it is different:** when two threads do that at the same time, one gets `Error.Busy` at once. So
+`examples/board` tries again.
 
 ## Files that come with a form
 
@@ -202,6 +232,10 @@ Not tried: an API behind the proxies of the guide, large answers, and streams.
 
 ## Known limits
 
+- The API answers one call at a time for each thread in `Lane.run_api`. A handler that traps ends the whole
+  server, like anything else in the app.
+- `publish` can't tell whether `msg` has the type that the pages expect. Another type is dropped.
+- A call that is cut off by a crash, or by a stop after ten seconds, may have done its work all the same.
 - Someone who uploads slowly on purpose can hold all of `Limits.max_uploads_in_all`, so that others get "too
   large". Lower `max_upload`, or limit `/_dreyri/upload` in the proxy.
 - A chosen file is lost when its tab reloads into a new session: a script can't choose it again.

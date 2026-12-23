@@ -1,6 +1,7 @@
 """Browser checks against the built examples. Needs: pip install playwright && playwright install chromium
 Run with `just e2e`, which builds the examples first."""
 import http.client, json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -15,9 +16,19 @@ def start(name, port, cwd=None):
             time.sleep(0.1)
     p.kill(); sys.exit(f"{name} did not start")
 
+def call(port, method, path, body=None, **headers):
+    """One call to an API, on a connection of its own: the status, the body and how long it took."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30); began = time.time()
+    try:
+        c.request(method, path, body and json.dumps(body), {k.replace("_", "-"): v for k, v in headers.items()})
+        r = c.getresponse(); return r.status, r.read().decode(), time.time() - began
+    except (OSError, http.client.HTTPException) as e: return type(e).__name__, "", time.time() - began
+    finally: c.close()
+
 def main():
+    os.environ["BOARD_TOKEN"] = "e2e"
     folder = tempfile.TemporaryDirectory()  # For the guestbook's database.
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name), "words": start("words", 8086, folder.name)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name), "words": start("words", 8086, folder.name), "board": start("board", 8087, folder.name)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -363,6 +374,61 @@ def main():
             expect(j.locator("#clicks")).to_have_text("0", timeout=15000)
             expect(j.locator("#dreyri[data-online]")).to_be_visible(timeout=15000)
             print("ok  a crash brings back no old state")
+
+            one, two = tab("http://localhost:8087"), tab("http://localhost:8087")
+            for page in (one, two): page.evaluate("window.same = true")
+            key = {"Authorization": "Bearer e2e"}
+            assert call(8087, "PUT", "/api/services/%3Cb%3Email", {"state": "down"}, **key)[:2] == (200, '{"name":"<b>mail","state":"down"}')
+            for page in (one, two):
+                expect(page.locator("li")).to_have_text("<b>mail: down"); expect(page).to_have_title("1 not up")
+            assert call(8087, "PUT", "/api/services/web", {"state": "up"}, **key)[0] == 200
+            expect(two.locator("li")).to_have_text(["<b>mail: down", "web: up"])
+            one.get_by_role("button").click()  # The other thread writes to the same database.
+            expect(two.locator("li")).to_have_text("<b>mail: down")
+            assert call(8087, "GET", "/api/services", **key)[:2] == (200, '{"services":[{"name":"<b>mail","state":"down"}]}')
+            for status, args in {401: ("PUT", "/api/services/x", {"state": "up"}), 404: ("GET", "/api/nope"), 405: ("DELETE", "/api/services/x")}.items():
+                assert call(8087, *args)[0] == status, status
+            assert call(8087, "PUT", "/api/services/x", {"state": "?"}, **key)[0] == 422
+            assert call(8087, "PUT", "/api/services/x", {"state": "x" * 1000001}, **key)[0] == 413
+            for page in (one, two): assert page.evaluate("window.same")
+            print("ok  what a script sends to the API shows in every open tab, without a reload")
+
+            # The page itself comes from port 8087, so to port 8084 it is another site.
+            j.evaluate("window.same = true"); j.click("#click"); expect(j.locator("#clicks")).to_have_text("1")
+            there = "http://localhost:8084/api/click/0"
+            hostile = browser.new_page(bypass_csp=True); hostile.goto("http://localhost:8087")
+            hostile.evaluate("url => fetch(url, { method: 'POST', mode: 'no-cors', body: '{}' })", there)
+            assert j.evaluate("url => fetch(url, { method: 'POST' }).then((r) => r.status)", there) == 200
+            expect(j.locator("#clicks")).to_have_text("2")
+            assert call(8084, "POST", "/api/click/0", Sec_Fetch_Site="cross-site")[0] == 403
+            hostile.close()
+            with ThreadPoolExecutor(80) as pool:
+                began = time.time()
+                slow = pool.submit(call, 8084, "POST", "/api/click/1500", X_Forwarded_For="a"); time.sleep(0.2)
+                more = [pool.submit(call, 8084, "POST", "/api/click/0", X_Forwarded_For="a") for _ in range(9)]
+                j.click("#quick"); expect(j.locator("#note")).to_have_text("quick is done")
+                j.click("#click"); expect(j.locator("#clicks")).to_have_text("3")
+                assert not slow.done() and time.time() - began < 1.4
+                assert sorted(f.result()[0] for f in more) == [200] * 3 + [429] * 6
+                assert slow.result()[0] == 200
+                expect(j.locator("#clicks")).to_have_text("7")
+                slow = pool.submit(call, 8084, "POST", "/api/click/1000", X_Forwarded_For="x"); time.sleep(0.2)
+                crowd = [pool.submit(call, 8084, "POST", "/api/click/0", X_Forwarded_For=f"b{n}") for n in range(70)]
+                codes = [f.result()[0] for f in crowd]
+                assert codes.count(503) >= 7 and codes.count(200) + codes.count(503) == 70, codes
+                assert slow.result()[0] == 200
+                expect(j.locator("#clicks")).to_have_text(str(8 + codes.count(200)))
+                print("ok  a slow API holds up no page, one client can't take every place, and other sites can't post")
+
+                before = 8 + codes.count(200)
+                slow = pool.submit(call, 8084, "POST", "/api/click/2500"); time.sleep(0.3)
+                stop("jobs")
+                assert slow.result()[:2] == (200, "clicked"), slow.result()
+                servers["jobs"] = start("jobs", 8084, folder.name)
+                expect(j.locator("#clicks")).to_have_text(str(before + 1), timeout=15000)
+                expect(j.locator("#dreyri[data-online]")).to_be_visible(timeout=15000)
+                assert j.evaluate("window.same")
+                print("ok  a stop lets a call finish, and the tabs keep what it did")
 
             store = Path(folder.name) / "uploads"
             def emptied():

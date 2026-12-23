@@ -1,0 +1,162 @@
+/// A REST API next to the pages: an `http.App`, such as one that `@derive(http.Api)` writes, whose requests are
+/// answered on threads of their own. They wait in another line than the jobs of the pages, so an API that is
+/// busy doesn't hold up a page. See `Options.api`, `Lane.run_api` and `publish`.
+namespace dreyri
+
+/// Calls that wait or run, of all clients together. The next one gets a 503.
+pub const MAX_CALLS: u64 = 64
+
+/// How long a stop waits for calls that wait or run.
+priv const CALLS_MS: u64 = 10_000
+
+/// Messages that are carried out before the tabs are rendered.
+priv const POSTS_AT_ONCE: u64 = 100
+
+priv linear struct Waiting { job: http.OffloadJob<http.Outcome>, req: http.Request }
+
+priv struct Calls {
+    /// Threads in `Lane.run_api`.
+    workers: u64 = 0
+    /// The client's address for each call without an answer yet, by `ConnId.raw()`.
+    from: Map<u64, str>
+    /// When the process was asked to stop.
+    stopping: Option<u64> = .None
+}
+
+/// Reaches the open tabs from another thread than the server's. Use `publish`. Without a layer it does nothing.
+pub service Topics default Topics.None { fn publish_json(topic: str, json: str) }
+
+pub layer dreyri.Topics.None: Topics { fn publish_json(_topic: str, _json: str) {} }
+
+/// Provide it in the `fork` that calls `Lane.run_api` or `Lane.run`, around what needs it.
+pub layer dreyri.Topics.On(lane: view Lane): Topics {
+    fn publish_json(topic: str, json: str) {
+        let _ = lane.posts.try_send(Post { topic: topic.clone(), msg: json.clone() })
+        wake_up(lane)
+    }
+}
+
+/// Sends `msg` to every tab that subscribed to `topic`, as `Effects.publish` does. `msg` has to be the `Msg` of
+/// the pages: another type is dropped, because nobody could read it. It goes to the tabs together with
+/// the answer to the call. When many are published at a time, a tab carries out all of them and is rendered once.
+pub fn publish<Msg: std.Json>(topic: str, msg: Msg) needs { Topics } { Topics.publish_json(topic, std.json.encode<Msg>(msg)) }
+
+/// Answers the requests below `Options.api` with the `http.App` provided here, one at a time. Its routes have to
+/// start with that path. Call it in a `fork`; with several, as many calls run at a time, in any order. It
+/// returns when the lane is closed. Until it runs, every call gets a 503.
+pub fn Lane.run_api(lane: Lane) needs { http.App } fails { http.RouteConflict } {
+    let router = http.compile_app()?
+    count_worker(lane, true)
+    defer count_worker(lane, false)
+    loop {
+        let one = lane.calls.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let Waiting { job, req } = move one
+        // The server is gone, so nobody would hear what became of it. Better not to begin.
+        if lane.calls.is_closed() { job.cancel(); continue }
+        let asked = move req
+        reply(lane, move job, http.dispatch(router, mut asked))
+    }
+}
+
+priv fn count_worker(lane: Lane, more: bool) {
+    std.sync.Mutex.with(lane.api, { mut a => a.workers = if more { a.workers.saturating_add(1) } else { a.workers.saturating_sub(1) } })
+}
+
+priv fn reply(lane: Lane, move job: http.OffloadJob<http.Outcome>, move res: http.Response) {
+    if job.complete(http.Outcome.Reply(move res)) is .Err(late) { drop_outcome(move late) }
+    wake_up(lane)
+}
+
+priv fn drop_outcome(move o: http.Outcome) { match move o { _ => {} } }
+
+priv fn drop_result(move r: http.OffloadResult<http.Outcome>) {
+    let http.OffloadResult { value, .. } = move r
+    drop_outcome(move value)
+}
+
+priv fn drop_waiting(move w: Waiting) {
+    let Waiting { job, req: _ } = move w
+    job.cancel()
+}
+
+/// Puts a request in line, or answers it at once when it is refused. `.Err` makes Blood answer with a 503.
+priv fn take_call(lane: Lane, options: Options, conn: http.ConnId, move req: http.Request) -> Result<(), (http.Overloaded, http.Request)> {
+    let busy = http.Overloaded { in_flight: lane.answers.in_flight(), max_in_flight: MAX_CALLS, retry_after_secs: .Some(1) }
+    let from = address(req, options)
+    let most = options.api_calls_per_address
+    let (open, theirs) = std.sync.Mutex.with(lane.api, { mut a =>
+        let n: u64 = 0
+        for one in a.from.values_view() { if one == from { n += 1 } }
+        (a.workers > 0 && a.stopping is .None, n)
+    })
+    if !open { return .Err((busy, move req)) }
+    let job = lane.answers.try_submit(conn) catch { http.Overloaded { .. } => return .Err((busy, move req)) }
+    if !options.api_other_sites && from_other_site(req) {
+        reply(lane, move job, http.Response.status(403))
+        return .Ok(())
+    }
+    if options.address_header != "" && theirs >= most {
+        reply(lane, move job, http.Response.status(429).with_header("Retry-After", "1"))
+        return .Ok(())
+    }
+    std.sync.Mutex.with(lane.api, { mut a => a.from.insert(conn.raw(), from.clone()) })
+    match lane.calls.try_send(Waiting { job, req }) {
+        .Ok(_) => .Ok(())
+        .Err(back) => {
+            forget(lane, conn)
+            let one = match move back { .Full { item } => move item, .Closed { item } => move item }
+            let Waiting { job: mine, req: asked } = move one
+            mine.cancel()
+            .Err((busy, move asked))
+        }
+    }
+}
+
+priv fn forget(lane: Lane, conn: http.ConnId) { let _ = std.sync.Mutex.with(lane.api, { mut a => a.from.remove(conn.raw()) }) }
+
+/// Whether a page of another site makes the browser send this. Such a page can post without asking first, and
+/// Blood takes JSON whatever the `Content-Type` says. It can't read the answer, so `GET` is harmless.
+priv fn from_other_site(req: http.Request) -> bool {
+    if req.head.method is .Get || req.head.method is .Head { return false }
+    if req.header("Sec-Fetch-Site") is .Some(site) { return site != "same-origin" && site != "none" }
+    // Old browsers, and pages without HTTPS. What isn't a browser sends neither.
+    let origin = req.header("Origin") ?? return false
+    let host = req.header("Host") ?? ""
+    origin != "https://$host" && origin != "http://$host"
+}
+
+/// Gives the finished calls to the server.
+priv fn take_replies(lane: Lane, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+    let n = lane.answers.drain_into(mut out)
+    if n > 0 { for one in out { forget(lane, one.conn) } }
+    n
+}
+
+/// Passes on what was published on other threads. Each round renders a tab once, however much is in it, so a
+/// burst can't keep the server busy for long.
+priv fn take_posts(lane: Lane) needs { Runtime, http.SseHub } {
+    loop {
+        let all: Vec<Post> = []
+        while all.len() < POSTS_AT_ONCE {
+            match lane.posts.try_recv() {
+                .Ok(one) => all.push(one)
+                .Err(_) => break
+            }
+        }
+        if all.len() == 0 { return }
+        if Runtime.run(.Publish(all)) is .Updates(updates) { push_out(updates) }
+    }
+}
+
+/// Whether the server can stop now: once it was asked to, new calls are refused, and those that wait or run get
+/// ten seconds. Blood would cut them off without an answer. A second signal stops at once.
+priv fn may_stop(lane: Lane, now_ms: u64) -> bool needs { std.sys.Signals } {
+    let asked = stopping(lane)
+    let (since, before) = std.sync.Mutex.with(lane.api, { mut a =>
+        let old = a.stopping
+        if asked && old is .None { a.stopping = .Some(now_ms) }
+        (a.stopping, old is .Some(_))
+    })
+    let start = since ?? return false
+    (asked && before) || lane.answers.in_flight() == 0 || now_ms.saturating_sub(start) >= CALLS_MS
+}

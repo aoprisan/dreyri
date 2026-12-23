@@ -31,6 +31,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/kept.blood` | `KeptApp`: sessions that outlive a restart |
 | `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish, ask), as data |
 | `dreyri/lane.blood` | `Work` and `Lane`: jobs for another thread, and the way back |
+| `dreyri/api.blood` | The REST API next to the pages: `Lane.run_api`, `publish`, limits |
 | `dreyri/files.blood` | Files that come with a form: pieces, limits, removal |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
@@ -38,7 +39,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/bench_tests.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files), `board` (REST API with a token) |
 | `e2e/jobs/` | An app for the browser checks of `Lane` |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
@@ -77,6 +78,9 @@ change what `run` does with input. `just gate` must pass before every commit.
 - `Channel` and `Task` are linear: a `?` between making one and releasing it is refused. Use `defer`, or
   catch the failure first.
 - `Channel.release` refuses a channel of a linear type. Use `close_drain`, and end each item there.
+- A layer that holds a view, such as `Topics.On(lane)`, can't be provided right inside a `fork`
+  (`worker_violation`). Provide it in a function that the `fork` calls.
+- `sql.sqlite.Open` fails with `Busy` at once when another thread is opening the same file. Try again.
 - `std.Json` refuses an object without a key for a `Vec` field, unless the field has a default (`= []`). An
   `Option` field may be missing.
 - `std.sys.Signals.open` only protects the thread that calls it and those it starts later. Open it before

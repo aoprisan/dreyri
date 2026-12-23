@@ -8,6 +8,8 @@ priv const ROUTE_EVENT: u32 = 4
 priv const ROUTE_VISIT: u32 = 5
 priv const ROUTE_HOME: u32 = 6
 priv const ROUTE_UPLOAD: u32 = 7
+/// From here on, one for each method and path of the API.
+priv const ROUTE_API: u32 = 8
 
 priv const CSP: str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
@@ -24,6 +26,16 @@ pub struct Options {
     /// A folder for files that come with a form, such as `uploads`. It is made if it isn't there. Two apps
     /// can't share one: each removes what it doesn't know. When this is empty, a form with a file fails.
     pub uploads: str = ""
+    /// Requests to this path and below it, such as `/api`, go to the `http.App` in `Lane.run_api`. Empty means
+    /// that there is no API. Everybody who reaches the server can call it: check a token in the handlers.
+    pub api: str = ""
+    /// Bytes in the body of one call.
+    pub api_max_body: u64 = 1_000_000
+    /// Calls of one address that wait or run. The next gets a 429. It needs `address_header`.
+    pub api_calls_per_address: u64 = 16
+    /// Whether pages of other sites may call the API from a browser, other than with `GET`. The API then has to
+    /// answer `OPTIONS` itself. When it is false they get a 403.
+    pub api_other_sites: bool = false
 }
 
 /// Which session each live stream belongs to, by `ConnId.raw()`.
@@ -42,6 +54,15 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
         b.add_stream(.Get, "/_dreyri/stream", ROUTE_STREAM)?
         b.add_with_plan(.Post, "/_dreyri/event", ROUTE_EVENT, .Buffer { max_bytes: .Some(64 * 1024) })?
         b.add_with_plan(.Post, "/_dreyri/visit", ROUTE_VISIT, .Buffer { max_bytes: .Some(8 * 1024) })?
+        if options.api != "" {
+            let id = ROUTE_API
+            for m in [http.Method.Get, http.Method.Post, http.Method.Put, http.Method.Patch, http.Method.Delete, http.Method.Options] {
+                for path in ["", "/*rest"] {
+                    b.add_with_plan(m, "${options.api}$path", id, .Worker { max_bytes: .Some(options.api_max_body) })?
+                    id += 1
+                }
+            }
+        }
         b.add_with_plan(.Post, "/_dreyri/upload", ROUTE_UPLOAD, .Buffer { max_bytes: .Some(256 * 1024) })?
     }
 
@@ -75,7 +96,7 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
                     }
                 }
                 .Reply(http.Response.empty(match Runtime.run(if req.route_id == ROUTE_VISIT { .Visit { sid, url: body, number } } else { .Event { sid, body, number } }) {
-                    .Updates(all) => { publish(all); 204 }
+                    .Updates(all) => { push_out(all); 204 }
                     .Gone => 410
                     .NotFound => 404
                     .TooMany => 429
@@ -96,15 +117,15 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
 /// Ticks every session, and pushes the ones that changed.
 priv layer Push(lane: view Lane): http.Ticker needs { Runtime, http.SseHub, std.sys.Signals, std.sys.Fs } {
     fn on_tick(now_ms: u64) -> http.TickAction {
-        if Runtime.run(.Tick(now_ms)) is .Updates(all) { publish(all) }
+        if Runtime.run(.Tick(now_ms)) is .Updates(all) { push_out(all) }
         // The loop already called `drain_into` in this turn, and the next one can be a second away.
         hand_out(lane)
         remove_dropped()
-        if stopping(lane) { .Stop } else { .Continue }
+        if may_stop(lane, now_ms) { .Stop } else { .Continue }
     }
 }
 
-priv fn publish(all: Vec<Update>) needs { http.SseHub } {
+priv fn push_out(all: Vec<Update>) needs { http.SseHub } {
     for u in all { let _ = http.SseHub.publish(u.sid, frame(u)) }
 }
 
@@ -134,7 +155,7 @@ priv fn page(req: http.Request, addr: str) -> http.Response needs { Runtime, htt
     if opened is .NotFound { return http.Response.status(404) }
     if opened is .TooMany { return http.Response.status(429) }
     let .Page { title, style, html, others } = opened else { return http.Response.status(503) }
-    publish(others)
+    push_out(others)
     let b = http.HtmlBuf.new()
     b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     b.elem("title", [], title)
@@ -165,10 +186,11 @@ pub fn serve(port: u16, options: Options = Options {}) needs { Runtime, std.sys.
 pub fn serve_with(port: u16, lane: Lane, options: Options = Options {}) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     if options.keep != "" { load_sessions(options.keep)? }
     if options.uploads != "" { open_folder(options.uploads)? }
-    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push(lane), OnLane(lane), http.PipeLane.None } {
+    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push(lane), OnLane(lane, options), http.PipeLane.None } {
         http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000), drain_ms: 500 })?
         if options.keep != "" {
             settle_jobs(lane)
+            take_posts(lane)
             save_sessions(options.keep)?
         }
     }

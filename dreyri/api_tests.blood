@@ -1,0 +1,155 @@
+namespace dreyri
+
+priv fn request(head: str) -> http.Request {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str(head)
+    rx.push_str("\r\n\r\n")
+    let scan: u64 = 0
+    match http.next_request(rx.view_of(), mut scan, rx.len()) {
+        .Whole { req: wire } => http.Request.from_wire(wire, move rx)
+        _ => { assert false; request("GET / HTTP/1.1\r\nHost: x") }
+    }
+}
+
+priv fn conn(n: u64) -> http.ConnId { http.ConnId { slot: n.to_u32(), gen: 1 } }
+
+/// Hands in a call. `false` means a 503.
+priv fn call(lane: Lane, options: Options, n: u64, head: str) -> bool { take_call(lane, options, conn(n), request(head)) is .Ok(_) }
+
+/// The statuses of the calls that are finished, in order.
+priv fn statuses(lane: Lane) -> Vec<u16> {
+    let out: Vec<http.OffloadResult<http.Outcome>> = []
+    let _ = take_replies(lane, mut out)
+    let all: Vec<u16> = []
+    for one in move out {
+        let http.OffloadResult { value, .. } = move one
+        match move value { .Reply(res) => all.push(res.status), other => { drop_outcome(move other); all.push(0) } }
+    }
+    all
+}
+
+priv layer Hello: http.App needs { Topics } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/api/add/{n}", 0)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) { return move res }
+        publish("j", TMsg.Add(std.text.parse_u64(req.param(0) ?? "") ?? 0))
+        http.Response.status(202)
+    }
+}
+
+priv fn answer_hello(lane: Lane) { provide { Topics.On(lane), Hello } { let _ = try lane.run_api() } }
+
+test "calls are answered on another thread, and what they publish is rendered once" {
+    provide { std.sys.Signals.Test, std.tasks.PoolTasks, JApp.Live(Store.new<Joiner>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        open_page("a")
+        count_worker(lane, true)
+        for i in 1..5 { assert call(lane, Options {}, i, "POST /api/add/$i HTTP/1.1\r\nHost: x") }
+        assert call(lane, Options {}, 5, "POST /api/nope HTTP/1.1\r\nHost: x")
+        assert call(lane, Options {}, 6, "GET /api/add/1 HTTP/1.1\r\nHost: x")
+        scope {
+            let worker = fork { answer_hello(lane) }
+            let nap = std.sync.WaitFlag.new()
+            while lane.answers.pending() < 6 { let _ = nap.wait_timeout(1_000_000) }
+            nap.close()
+            lane.close()
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert statuses(lane) == [202, 202, 202, 202, 404, 405]
+        let before = version_of("a")
+        take_posts(lane)
+        assert version_of("a") == before + 1
+        assert html_of("a").contains("heard 11<")
+    }
+}
+
+test "a call gets a 503 when nobody would answer it" {
+    provide { std.sys.Signals.Test } {
+        let lane = Lane.new()
+        defer lane.release()
+        let post = "POST /api/x HTTP/1.1\r\nHost: x"
+        assert !call(lane, Options {}, 1, post)
+        count_worker(lane, true)
+        for i in 0..MAX_CALLS { assert call(lane, Options {}, i, post) }
+        assert !call(lane, Options {}, 99, post)
+        lane.close()
+        assert !call(lane, Options {}, 100, post)
+    }
+}
+
+test "one address can't take every place" {
+    provide { std.sys.Signals.Test } {
+        let lane = Lane.new()
+        defer lane.release()
+        count_worker(lane, true)
+        let options = Options { address_header: "X-Forwarded-For", api_calls_per_address: 2 }
+        let from_a = "POST /api/x HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: a"
+        for i in 1..4 { assert call(lane, options, i, from_a) }
+        assert statuses(lane) == [429]
+        assert call(lane, options, 4, "POST /api/x HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: a, b")
+        assert statuses(lane).len() == 0
+        // Once one is answered there is room again.
+        forget(lane, conn(1))
+        assert call(lane, options, 5, from_a)
+        assert statuses(lane).len() == 0
+    }
+}
+
+test "a page of another site can't post" {
+    let refused = ["Sec-Fetch-Site: cross-site", "Sec-Fetch-Site: same-site", "Sec-Fetch-Site: ", "Origin: https://evil.example", "Origin: null", "Origin: https://x.evil.example", "Sec-Fetch-Site: cross-site\r\nOrigin: https://x"]
+    for one in refused {
+        assert from_other_site(request("POST /api HTTP/1.1\r\nHost: x\r\n$one"))
+        assert from_other_site(request("OPTIONS /api HTTP/1.1\r\nHost: x\r\n$one"))
+        assert !from_other_site(request("GET /api HTTP/1.1\r\nHost: x\r\n$one"))
+    }
+    for one in ["Accept: */*", "Sec-Fetch-Site: same-origin", "Sec-Fetch-Site: none", "Origin: https://x", "Origin: http://x"] {
+        assert !from_other_site(request("DELETE /api HTTP/1.1\r\nHost: x\r\n$one"))
+    }
+    provide { std.sys.Signals.Test } {
+        let lane = Lane.new()
+        defer lane.release()
+        count_worker(lane, true)
+        let head = "POST /api HTTP/1.1\r\nHost: x\r\nSec-Fetch-Site: cross-site"
+        assert call(lane, Options {}, 1, head)
+        assert statuses(lane) == [403]
+        assert call(lane, Options { api_other_sites: true }, 1, head)
+        assert statuses(lane).len() == 0
+    }
+}
+
+test "a stop waits for calls, but not for ever" {
+    provide { std.sys.Signals.Test } {
+        let lane = Lane.new()
+        defer lane.release()
+        count_worker(lane, true)
+        assert !may_stop(lane, 1000)
+        let post = "POST /api/x HTTP/1.1\r\nHost: x"
+        assert call(lane, Options {}, 1, post)
+        std.sync.Mutex.with(lane.api, { mut a => a.stopping = .Some(2000) })
+        assert !may_stop(lane, 2000)
+        assert !call(lane, Options {}, 2, post)
+        assert !may_stop(lane, 11_999)
+        assert may_stop(lane, 12_000)
+        assert !may_stop(lane, 0)
+        let Waiting { job, req: _ } = lane.calls.recv()?
+        reply(lane, move job, http.Response.status(200))
+        assert statuses(lane) == [200]
+        assert may_stop(lane, 2001)
+    }
+}
+
+test "a message from outside that nobody can read is skipped" {
+    provide { JApp.Live(Store.new<Joiner>()) } {
+        open_page("a")
+        let posts: Vec<Post> = []
+        for msg in ["", "{", "null", "{\"Nope\":{}}", std.json.encode<TMsg>(.Add(7))] { posts.push(Post { topic: "j", msg: msg.clone() }) }
+        posts.push(Post { topic: "other", msg: std.json.encode<TMsg>(.Add(100)) })
+        assert Runtime.run(.Publish(posts)) is .Updates(all) && all.len() == 1
+        assert html_of("a").contains("heard 8<")
+        assert Runtime.run(.Publish([])) == .Updates([])
+    }
+}
+
+priv fn open_page(sid: str) needs { Runtime } { let _ = Runtime.run(.Open { sid: sid.clone(), url: "/" }) }
+priv fn version_of(sid: str) -> u64 needs { Runtime } { if Runtime.run(.Connect(sid.clone())) is .Latest(u) { u.version } else { 0 } }

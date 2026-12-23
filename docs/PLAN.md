@@ -106,21 +106,25 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: browser checks show a file of several pieces arrive whole, one that is refused, and a
   restart and a crash halfway. The fuzzer covers the new calls.
 
-## 14. REST routes next to the pages
-The spike is done: an API made with Blood's `@derive(http.Api)` runs on the thread of `Work` (see the design).
-- `Options.api: "/api"` sends every request below that path to the worker. Apps without it behave as now, and
-  so does `Lane.run`. The app calls `Lane.run_with_api` instead, inside a `provide` with its `http.App`.
-- A handler reaches open tabs with a typed `publish(topic, msg)`. Tabs are told before the caller is answered.
-- Requests have limits of their own: size, how many wait, and how many per address. An API that is flooded must
-  not hold up the jobs of the pages for long.
-- A request that a browser sends from another site is refused, unless the app allows it. Without that, any web
-  page could post to an API that has no token: Blood takes JSON whatever its `Content-Type` says.
-- Decide what a stop does to a call that takes longer than half a second: in the spike it was cut off without
-  an answer, although its work was done.
-- `examples/guestbook` stays as it is, because it is the tutorial. A new example shows an API with a token.
-- The guide says how to check a token, and what to log.
-- Done when: a browser check posts to the API and sees the result in two open tabs without a reload, and other
-  checks cover a slow call, too many calls, a call from another site, and a stop in the middle of one.
+## 14. REST routes next to the pages (done)
+- `Options.api: "/api"` hands every request below that path to an `http.App`, such as one that Blood's
+  `@derive(http.Api)` writes. It runs in `Lane.run_api`, on a thread of its own, so a slow call or a flood of them
+  holds up no page. `Lane.run` is as it was.
+- `dreyri.publish(topic, msg)` reaches the open tabs from a handler. What comes in at a time is rendered once.
+- Limits: the size of a body, 64 calls that wait or run, and a share of those for each address.
+- Browsers can't post to it from another site, unless the app allows it.
+- A stop refuses new calls, and gives those that run ten seconds.
+- `examples/board`: scripts report with a token, and every open page shows it.
+- Done when: a browser check sees in two open tabs what was sent to the API. Others cover a slow call, too many
+  calls, a call from another site, and a stop in the middle of one.
+
+## 15. An API that is easy to rely on
+- Several calls at a time that read, while one connection writes. `run_api` in several threads already works,
+  but nothing keeps their writes in order.
+- `Idempotency-Key`: a write that got no answer can go again, and has its effect once. The key is saved in the
+  same transaction, so this is a pattern for the app's database, with help from dreyri where it can.
+- Spread out what is published when many tabs are open: 100 posts at once still take 1.4 s with 5,000 tabs.
+- Done when: a check kills the server in the middle of writes, repeats them all, and finds each one once.
 
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

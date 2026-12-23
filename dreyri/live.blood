@@ -63,6 +63,8 @@ pub enum Call {
     Wrote { sid: str, index: u64, len: u64 }
     /// Takes the paths of files that can be removed.
     Dropped
+    /// Messages from outside of all sessions, all carried out before anything is rendered.
+    Publish(Vec<Post>)
     /// The paths of files that still wait for their message.
     Uploads
     Tick { now_ms: u64 }
@@ -108,6 +110,9 @@ pub enum Answer {
     /// This address has too many sessions, or this session sends too fast.
     TooMany
 }
+
+/// A message for every session that subscribed to `topic`, as JSON.
+pub struct Post { pub topic: str, pub msg: str }
 
 /// The app as the HTTP server sees it. `@derive(dreyri.App)` writes the layer.
 pub service Runtime {
@@ -294,6 +299,16 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             for one in s.sessions.values_view() { for u in one.uploads { out.push(u.path.clone()) } }
             .Files(out)
         }
+        .Publish(all) => {
+            let sent: Vec<Sent<Msg>> = []
+            for one in all {
+                let msg = std.json.decode<Msg>(one.msg) catch { std.json.Bad { .. } => continue }
+                sent.push(Sent { from: 0, effect: Effect.Publish { topic: one.topic.clone(), msg } })
+            }
+            // Each may lead to as many as it could on its own.
+            let most = MAX_PUBLISHED.saturating_mul(sent.len())
+            .Updates(settle<M, Msg>(mut s, move sent, [], most))
+        }
         .Waiting => .Waiting(s.waiting)
         .Save | .Load(_) => .NotKept
         .Jobs => .Jobs(std.mem.replace(mut s.jobs, Vec.new()))
@@ -356,7 +371,7 @@ priv fn may_send<M>(mut s: Store<M>, i: u64) -> bool {
 
 /// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.
 /// Answers with an update for each whose HTML or title is different.
-priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<Update> {
+priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>, most: u64 = MAX_PUBLISHED) -> Vec<Update> {
     let dirty = Vec.filled<bool>(s.sessions.len(), false)
     for i in changed { dirty[i] = true }
     let published: u64 = 0
@@ -377,7 +392,7 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move se
                         continue
                     }
                     published += 1
-                    if published > MAX_PUBLISHED { continue }
+                    if published > most { continue }
                     let fx: Effects<Msg> = Effects {}
                     Live.update(mut all[one.from].model, otherwise.clone(), Input {}, mut fx)
                     dirty[one.from] = true
@@ -385,7 +400,7 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move se
                 }
                 .Publish { topic, msg } => {
                     published += 1
-                    if published > MAX_PUBLISHED { continue }
+                    if published > most { continue }
                     for i in 0..all.len() {
                         if !all[i].topics.contains(topic) { continue }
                         let fx: Effects<Msg> = Effects {}
