@@ -7,6 +7,7 @@ priv const ROUTE_STREAM: u32 = 3
 priv const ROUTE_EVENT: u32 = 4
 priv const ROUTE_VISIT: u32 = 5
 priv const ROUTE_HOME: u32 = 6
+priv const ROUTE_UPLOAD: u32 = 7
 
 priv const CSP: str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
@@ -20,6 +21,9 @@ pub struct Options {
     /// after a restart, without a reload. Empty means that they start anew. The app has to derive
     /// `dreyri.KeptApp`, and be stopped with SIGTERM or Ctrl-C: a crash leaves no file, and the tabs reload.
     pub keep: str = ""
+    /// A folder for files that come with a form, such as `uploads`. It is made if it isn't there. Two apps
+    /// can't share one: each removes what it doesn't know. When this is empty, a form with a file fails.
+    pub uploads: str = ""
 }
 
 /// Which session each live stream belongs to, by `ConnId.raw()`.
@@ -28,7 +32,7 @@ priv struct Streams { by_conn: Map<u64, str> }
 priv fn streams_new() -> std.sync.Mutex<Streams> { std.sync.Mutex.new(Streams { by_conn: Map.new() }) }
 
 /// Serves the app in `Runtime` at `/` and every path below it, except `/_dreyri/`.
-pub layer Server(options: view Options): http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
+pub layer Server(options: view Options): http.Exchange needs { Runtime, http.SseHub, std.sys.Random, std.sys.Fs } {
     let streams: std.sync.Mutex<Streams> = streams_new()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -38,6 +42,7 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
         b.add_stream(.Get, "/_dreyri/stream", ROUTE_STREAM)?
         b.add_with_plan(.Post, "/_dreyri/event", ROUTE_EVENT, .Buffer { max_bytes: .Some(64 * 1024) })?
         b.add_with_plan(.Post, "/_dreyri/visit", ROUTE_VISIT, .Buffer { max_bytes: .Some(8 * 1024) })?
+        b.add_with_plan(.Post, "/_dreyri/upload", ROUTE_UPLOAD, .Buffer { max_bytes: .Some(256 * 1024) })?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -77,6 +82,7 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
                     _ => 400
                 }))
             }
+            ROUTE_UPLOAD => .Reply(http.Response.empty(take_piece(options.uploads, req.header("X-Dreyri-Session") ?? "", req.header("X-Dreyri-Upload") ?? "", req.body_bytes())))
             _ => .Reply(http.Response.status(404))
         }
     }
@@ -88,11 +94,12 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
 }
 
 /// Ticks every session, and pushes the ones that changed.
-priv layer Push(lane: view Lane): http.Ticker needs { Runtime, http.SseHub, std.sys.Signals } {
+priv layer Push(lane: view Lane): http.Ticker needs { Runtime, http.SseHub, std.sys.Signals, std.sys.Fs } {
     fn on_tick(now_ms: u64) -> http.TickAction {
         if Runtime.run(.Tick(now_ms)) is .Updates(all) { publish(all) }
         // The loop already called `drain_into` in this turn, and the next one can be a second away.
         hand_out(lane)
+        remove_dropped()
         if stopping(lane) { .Stop } else { .Continue }
     }
 }
@@ -157,6 +164,7 @@ pub fn serve(port: u16, options: Options = Options {}) needs { Runtime, std.sys.
 /// Like `serve`, for an app that uses `Effects.ask`: another thread has to call `Lane.run` on `lane`.
 pub fn serve_with(port: u16, lane: Lane, options: Options = Options {}) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     if options.keep != "" { load_sessions(options.keep)? }
+    if options.uploads != "" { open_folder(options.uploads)? }
     provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push(lane), OnLane(lane), http.PipeLane.None } {
         http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000), drain_ms: 500 })?
         if options.keep != "" {

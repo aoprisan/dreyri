@@ -153,7 +153,26 @@ What went wrong, so what a real version has to do:
 - Save after the server has stopped serving, not when the signal comes: requests still arrive in between.
 - Every model needs `std.Json`, so asking it of all apps would break those that exist.
 
+## Files that come with a form
+
+- **In pieces of 256 KB, each its own POST.** Blood's HTTP server keeps a whole body in memory: its plan to
+  write bodies to disk (`BodyPlan.Spool`) isn't built yet. Pieces keep memory small, let other tabs in between,
+  can be sent again, and pass a proxy's limit on bodies (1 MB in nginx).
+- **A piece goes to its offset, and only counts once it is on the disk.** So one that comes twice does no harm,
+  and `X-Dreyri-Upload` (`number offset size`) is all the server has to know.
+- **The engine does no I/O here either.** It answers `Upload` with the path to write to, and collects paths
+  to remove. `files.blood` does both, on the server's thread: a piece is small.
+- **Paths are random and made by the server.** The client's name for the file is only text.
+- **The file belongs to the last job of the `update` that got it.** Jobs run in order, so all of that
+  `update` can use it. Without a job it is removed at once. An app that keeps a file moves it in `Work`.
+- **Next to the queue of messages, not in it**, so a click during a long upload arrives at once. The form's
+  message joins the queue when its files are there: it can arrive after clicks that came later.
+
 ## Known limits
+
+- Someone who uploads slowly on purpose can hold all of `Limits.max_uploads_in_all`, so that others get "too
+  large". Lower `max_upload`, or limit `/_dreyri/upload` in the proxy.
+- A chosen file is lost when its tab reloads into a new session: a script can't choose it again.
 
 - State is lost on a crash, and on a restart unless the app derives `KeptApp`. The page then reloads into a
   new session, at the same address.

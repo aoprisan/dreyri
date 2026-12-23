@@ -1,0 +1,171 @@
+/// Files that come with a form. The browser sends each one in pieces, ahead of the message, and the server
+/// writes them to `Options.uploads`. The engine only keeps the books: it says where a piece goes, and when a
+/// file can be removed.
+namespace dreyri
+
+/// A file that came with a form: see `Input.file`. `path` is where it is now, on the server's disk. It stays
+/// there until the work that `update` asks for is done, and is gone after that, or at once when `update`
+/// asks for none. So pass the `File` to `Effects.ask`, and have `Work` move or read it.
+///
+/// `path` is empty when the file was refused: larger than `Limits.max_upload`, or too many at a time.
+///
+/// `name` is what the client calls it: any text at all. Show it, but never use it as a path. What is in the
+/// file can be anything too, whatever the name says.
+@derive(std.Json, Eq, Show)
+pub struct File { pub field: str, pub name: str, pub size: u64, pub path: str }
+
+/// The first file of the field `field`, or `.None` when nobody chose one.
+pub fn Input.file(i: Input, field: str) -> Option<File> {
+    for f in i.files { if f.field == field { return .Some(f.clone()) } }
+    .None
+}
+
+/// A file as the message mentions it. `index` is the browser's number for it, or 0 when it was refused.
+@derive(std.Json)
+priv struct WireFile { field: str, name: str, size: u64, index: u64 }
+
+/// A file that no message has claimed yet, of which `got` bytes are there.
+@derive(std.Json)
+priv struct Upload { index: u64, path: str, size: u64, got: u64 }
+
+/// How long the files of a session wait for the next piece, or for their message.
+priv const UPLOAD_IDLE_MS: u64 = 120_000
+
+/// Where `len` bytes go, which start at `at` in file `index` of session `i`.
+priv fn piece<M>(mut s: Store<M>, i: u64, p: Piece) -> Answer {
+    let end = p.at.saturating_add(p.len)
+    if p.index == 0 || end > p.size || (p.len == 0 && p.size > 0) { return .Malformed }
+    let limits = s.limits
+    let held = s.held
+    let now = s.now_ms
+    touch<M>(mut s, i, now)
+    let count = s.sessions.values_view()[i].uploads.len()
+    for one in s.sessions.values_view()[i].uploads {
+        if one.index != p.index { continue }
+        if one.size != p.size || p.at > one.got { return .Malformed }
+        // A piece whose answer was lost comes again.
+        if p.at < one.got { return .Updates([]) }
+        return .Write { path: one.path.clone(), at: p.at }
+    }
+    if p.at > 0 { return .Malformed }
+    if p.size > limits.max_upload || count >= limits.max_uploads || held.saturating_add(p.size) > limits.max_uploads_in_all { return .TooLarge }
+    let all = s.sessions.values_view_mut()
+    all[i].uploads.push(Upload { index: p.index, path: p.fresh.clone(), size: p.size, got: 0 })
+    s.held = held.saturating_add(p.size)
+    .Write { path: p.fresh.clone(), at: 0 }
+}
+
+priv fn touch<M>(mut s: Store<M>, i: u64, now: u64) {
+    let all = s.sessions.values_view_mut()
+    all[i].touched = now
+}
+
+/// The files that a message mentions, taken off the list of session `i`. `.None` when one isn't there, or not
+/// all of it: then all of them stay.
+priv fn claim<M>(mut s: Store<M>, i: u64, wire: Vec<WireFile>) -> Option<Vec<File>> {
+    let out: Vec<File> = []
+    for w in wire {
+        let path = ""
+        if w.index > 0 {
+            for u in s.sessions.values_view()[i].uploads { if u.index == w.index && u.got == u.size && u.size == w.size { path = u.path.clone() } }
+            if path == "" { return .None }
+            for f in out { if f.path == path { return .None } }
+        }
+        out.push(File { field: w.field.clone(), name: w.name.clone(), size: w.size, path })
+    }
+    let kept: Vec<Upload> = []
+    let all = s.sessions.values_view_mut()
+    for u in std.mem.replace(mut all[i].uploads, Vec.new()) {
+        let taken = false
+        for f in out { if f.path == u.path { taken = true } }
+        if !taken { kept.push(Upload { index: u.index, path: u.path.clone(), size: u.size, got: u.got }) }
+    }
+    all[i].uploads = kept
+    .Some(out)
+}
+
+/// Leaves `files` to the last job that session `sid` asked for since there were `before`. The lane does them in
+/// order, so then all are done. Without a job nobody needs the files any more.
+priv fn hand_over<M>(mut s: Store<M>, sid: str, before: u64, move files: Vec<File>) {
+    let last: Option<u64> = .None
+    for i in before..s.jobs.len() { if s.jobs[i].sid == sid { last = .Some(i) } }
+    match last {
+        .Some(i) => s.jobs[i].files = files
+        .None => drop_files<M>(mut s, files)
+    }
+}
+
+priv fn drop_files<M>(mut s: Store<M>, files: Vec<File>) {
+    for f in files { if f.path != "" { drop_one<M>(mut s, f.path, f.size) } }
+}
+
+priv fn drop_one<M>(mut s: Store<M>, path: str, size: u64) {
+    s.held = s.held.saturating_sub(size)
+    s.dropped.push(path.clone())
+}
+
+/// Drops the uploads of session `i`.
+priv fn drop_uploads<M>(mut s: Store<M>, i: u64) {
+    let all = s.sessions.values_view_mut()
+    for u in std.mem.replace(mut all[i].uploads, Vec.new()) { drop_one<M>(mut s, u.path, u.size) }
+}
+
+priv const PREFIX: str = "dreyri-"
+priv const SUFFIX: str = ".upload"
+
+/// The header `X-Dreyri-Upload`: the number of the file, where the piece starts, and the size of the file.
+priv fn numbers(header: str) -> Option<(u64, u64, u64)> {
+    let parts = header.split(" ")
+    if parts.len() != 3 { return .None }
+    let index = std.num.parse_u64(parts[0]) ?? return .None
+    let at = std.num.parse_u64(parts[1]) ?? return .None
+    let size = std.num.parse_u64(parts[2]) ?? return .None
+    .Some((index, at, size))
+}
+
+/// Takes one piece, and gives the status to answer with.
+priv fn take_piece(folder: str, sid: str, header: str, body: [u8]) -> u16 needs { Runtime, std.sys.Fs, std.sys.Random } {
+    if folder == "" { return 404 }
+    let .Some((index, at, size)) = numbers(header) else { return 400 }
+    let id = new_sid() catch { std.os.Errno { .. } => return 503 }
+    let piece = Piece { index, at, size, len: body.len, fresh: "$folder/$PREFIX$id$SUFFIX" }
+    match Runtime.run(.Upload { sid: sid.clone(), piece }) {
+        .Write { path, at } => {
+            // 507: the browser tries again for a while. The piece only counts once it is written.
+            write_piece(path, at, body) catch { std.sys.IoError { .. } => return 507 }
+            let _ = Runtime.run(.Wrote { sid: sid.clone(), index, len: body.len })
+            204
+        }
+        .Updates(_) => 204
+        .TooLarge => 413
+        .TooMany => 429
+        .Gone => 410
+        _ => 400
+    }
+}
+
+priv fn write_piece(path: str, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Only the first piece makes the file. If it is gone later, this must fail, not leave a hole.
+    let how: std.sys.OpenHow = if at == 0 { .ReadWriteCreateNoFollow } else { .ReadWriteNoFollow }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 384)?
+    defer { std.sys.Fs.close_quiet(move fd) }
+    let _ = std.sys.Fs.write_at(fd, at, bytes)?
+}
+
+/// Removes the files that nobody needs any more.
+priv fn remove_dropped() needs { Runtime, std.sys.Fs } {
+    let .Files(all) = Runtime.run(.Dropped) else { return }
+    // `Work` may have moved it, and that is fine.
+    for path in all { let _ = try std.sys.Fs.remove(path) }
+}
+
+/// Makes the folder, and removes what an earlier run left there, except the files of sessions that are back.
+priv fn open_folder(folder: str) needs { Runtime, std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 448)? }
+    let .Files(used) = Runtime.run(.Uploads) else { return }
+    for one in std.sys.Fs.list(folder)? {
+        let path = "$folder/${one.name}"
+        // Only what dreyri made: the folder may hold other things.
+        if one.name.starts_with(PREFIX) && one.name.ends_with(SUFFIX) && !used.contains(path) { std.sys.Fs.remove(path)? }
+    }
+}

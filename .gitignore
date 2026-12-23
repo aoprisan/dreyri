@@ -7,3 +7,6 @@ sessions.json
 .claude/skills/blood/
 .claude/settings.local.json
 __pycache__/
+words.json
+jobs.json
+uploads/

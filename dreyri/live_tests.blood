@@ -1,6 +1,6 @@
 namespace dreyri
 
-@derive(std.Json, Eq, Show, Copy)
+@derive(std.Json, Eq, Show)
 priv enum TMsg {
     Add { by: u64 }
     Rename
@@ -12,6 +12,8 @@ priv enum TMsg {
     Echo
     Ask { by: u64 }
     Failed
+    /// Asks for work on the file of the form.
+    Take { path: str }
     /// Asks again whatever the answer is.
     Again
 }
@@ -32,6 +34,10 @@ impl Live<TMsg> for T {
             .Echo => { m.n = m.n.saturating_add(1); fx.publish("t", .Echo) }
             .Ask(by) => fx.ask(.Add(by), .Failed)
             .Failed => m.name = "failed"
+            .Take(_) => if input.file("doc") is .Some(f) {
+                m.name = "${f.name} ${f.size} ${f.path}"
+                if f.path != "" && f.name != "ignored" { fx.ask(.Take { path: f.path.clone() }, .Failed) }
+            }
             .Again => { m.n = m.n.saturating_add(1); fx.ask(.Again, .Again) }
         }
     }
@@ -199,7 +205,7 @@ impl Live<TMsg> for Joiner {
     }
 }
 
-@derive(App, Copy)
+@derive(App)
 priv struct JApp { model: Joiner, msg: TMsg }
 
 test "start and tick can publish too" {
@@ -231,7 +237,7 @@ impl Live<TMsg> for Site {
     fn view(_m: Site, mut v: View<TMsg>) { v.link([], "/n/1?a=1&b=2", "one") }
 }
 
-@derive(App, Copy)
+@derive(App)
 pub struct SApp { model: Site, msg: TMsg }
 
 test "a session opens on the page it asked for, and visits others" {
@@ -362,6 +368,14 @@ test "no body traps the engine, whatever a client writes" (seed: u64, mut t: std
         let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: body.clone(), number: t.pick(4) })
         let _ = run<T, TMsg>(mut s, .Done { job: Job { sid: "a", msg: "", otherwise: body.clone() }, answer: .Some(body.clone()) })
         let _ = run<Site, TMsg>(mut site, .Visit { sid: "a", url: body.clone(), number: t.pick(4) })
+        // Mostly near each other, and sometimes at the far end.
+        let far: Vec<u64> = [0, 1, 2, 3, 18446744073709551614, 18446744073709551615]
+        let index = far[t.pick(6)]
+        let len = t.pick(4)
+        let p = Piece { index, at: far[t.pick(6)], len, size: far[t.pick(6)], fresh: "f" }
+        if run<T, TMsg>(mut s, .Upload { sid: "a", piece: p }) is .Write { .. } { let _ = run<T, TMsg>(mut s, .Wrote { sid: "a", index, len }) }
+        let file = t.pick(4)
+        let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: "{\"msg\":\"\\\"Nothing\\\"\",\"fields\":[],\"files\":[{\"field\":\"f\",\"name\":\"n\",\"size\":$file,\"index\":$file}]}" })
         let _ = run<Site, TMsg>(mut site, .Open { sid: body.clone(), url: body.clone(), addr: body.clone() })
     }
     assert run<T, TMsg>(mut s, .Connect("a")) is .Latest(_)

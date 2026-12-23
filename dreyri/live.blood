@@ -32,16 +32,20 @@ pub trait Live<Msg> {
 @derive(std.Json, Eq, Show)
 pub struct Field { pub name: str, pub value: str }
 
-/// The form fields that came with a message.
+/// The form fields that came with a message, and the files (see `Input.file`).
 @derive(Eq, Show)
-pub struct Input { pub fields: Vec<Field> = [] }
+pub struct Input { pub fields: Vec<Field> = [], pub files: Vec<File> = [] }
 
 /// The first field called `name`, or `""`.
 pub fn Input.get(i: Input, name: str) -> str { first(i.fields, name) }
 
 /// What the browser posts: `msg` is the JSON text the view wrote.
 @derive(std.Json)
-priv struct Wire { msg: str, fields: Vec<Field> }
+priv struct Wire { msg: str, fields: Vec<Field>, files: Vec<WireFile> = [] }
+
+/// Part of a file: `len` bytes from `at`, of the `size` it has in all. `index` is the browser's number for the
+/// file, from 1. When it is a new one, it is to be written to `fresh`.
+pub struct Piece { pub index: u64, pub at: u64, pub len: u64, pub size: u64, pub fresh: str }
 
 /// One step asked of the engine by the HTTP server.
 pub enum Call {
@@ -54,6 +58,13 @@ pub enum Call {
     Event { sid: str, body: str, number: u64 = 0 }
     /// `url` is the path to go to.
     Visit { sid: str, url: str, number: u64 = 0 }
+    Upload { sid: str, piece: Piece }
+    /// The piece that `Upload` answered with `Write` is on the disk.
+    Wrote { sid: str, index: u64, len: u64 }
+    /// Takes the paths of files that can be removed.
+    Dropped
+    /// The paths of files that still wait for their message.
+    Uploads
     Tick { now_ms: u64 }
     /// Takes the jobs asked for since the last time.
     Jobs
@@ -83,6 +94,11 @@ pub enum Answer {
     NotKept
     /// The session is unknown or expired: the browser should reload.
     Gone
+    /// Write the piece there.
+    Write { path: str, at: u64 }
+    Files(Vec<str>)
+    /// The file is over one of the limits.
+    TooLarge
     /// The app has no page at that path.
     NotFound
     /// The body was not a message of this app.
@@ -103,12 +119,18 @@ pub struct Limits {
     pub max_sessions: u64 = 10_000
     /// Open sessions of one address. It needs `Options.address_header`: see there.
     pub max_sessions_per_address: u64 = 100
-    /// Messages and visits of one session between two ticks, so in about a second.
+    /// Messages, visits and pieces of files of one session between two ticks, so in about a second.
     pub max_messages: u64 = 100
     /// Jobs of one session that wait for their answer.
     pub max_jobs: u64 = 20
     /// The same for all sessions together. Each takes memory until it is done.
     pub max_jobs_in_all: u64 = 1_000
+    /// Bytes in one file.
+    pub max_upload: u64 = 10_000_000
+    /// Files of one session that wait for their message. A form can hold as many.
+    pub max_uploads: u64 = 10
+    /// Bytes of all files together that are on their way or waiting for a job: they take room on the disk.
+    pub max_uploads_in_all: u64 = 1_000_000_000
     /// How long a session with no open stream is kept, so a dropped connection can resume.
     pub idle_ms: u64 = 30_000
 }
@@ -122,6 +144,9 @@ priv struct Session<M> {
     last: u64 = 0
     /// For each job without an answer yet: the message for when there is none, as JSON.
     waiting: Vec<str> = []
+    /// Files whose message has not come yet, and when the last piece came.
+    uploads: Vec<Upload> = []
+    touched: u64 = 0
     /// Whether it comes from before a restart, so that the tab may still show the old style.
     kept: bool = false
     topics: Vec<str> = []
@@ -142,6 +167,10 @@ pub struct Store<M> {
     priv jobs: Vec<Job> = []
     /// Jobs without an answer yet, also those of sessions that are gone.
     priv waiting: u64 = 0
+    /// Files that can be removed, and not yet taken by `.Dropped`.
+    priv dropped: Vec<str> = []
+    /// Bytes of the files that can't be removed yet.
+    priv held: u64 = 0
 }
 
 /// An empty store with the default `Limits`.
@@ -226,12 +255,16 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             if had<M>(s, i, number) { return .Updates([]) }
             let wire = std.json.decode<Wire>(body) catch { std.json.Bad { .. } => return .Malformed }
             let msg = std.json.decode<Msg>(wire.msg) catch { std.json.Bad { .. } => return .Malformed }
-            let input = Input { fields: wire.fields.clone() }
+            let .Some(files) = claim<M>(mut s, i, wire.files) else { return .Malformed }
+            let input = Input { fields: wire.fields.clone(), files: files.clone() }
+            let before = s.jobs.len()
             let fx: Effects<Msg> = Effects {}
             let all = s.sessions.values_view_mut()
             if number > 0 { all[i].last = number }
             Live.update(mut all[i].model, msg, input, mut fx)
-            .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
+            let updates = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
+            hand_over<M>(mut s, sid, before, files)
+            .Updates(updates)
         }
         .Visit { sid, url, number } => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
@@ -244,11 +277,29 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             if number > 0 { all[i].last = number }
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
+        .Upload { sid, piece: p } => {
+            let i = s.sessions.index_of_opt(sid) ?? return .Gone
+            if !may_send<M>(mut s, i) { return .TooMany }
+            piece<M>(mut s, i, p)
+        }
+        .Wrote { sid, index, len } => {
+            let i = s.sessions.index_of_opt(sid) ?? return .Gone
+            let all = s.sessions.values_view_mut()
+            for one in mut all[i].uploads { if one.index == index { one.got = one.got.saturating_add(len) } }
+            .Unchanged
+        }
+        .Dropped => .Files(std.mem.replace(mut s.dropped, Vec.new()))
+        .Uploads => {
+            let out: Vec<str> = []
+            for one in s.sessions.values_view() { for u in one.uploads { out.push(u.path.clone()) } }
+            .Files(out)
+        }
         .Waiting => .Waiting(s.waiting)
         .Save | .Load(_) => .NotKept
         .Jobs => .Jobs(std.mem.replace(mut s.jobs, Vec.new()))
         .Done { job, answer } => {
             s.waiting = s.waiting.saturating_sub(1)
+            drop_files<M>(mut s, job.files)
             let i = s.sessions.index_of_opt(job.sid) ?? return .Gone
             let all = s.sessions.values_view_mut()
             settled(mut all[i].waiting, job.otherwise)
@@ -264,10 +315,16 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             // Sessions opened before the first tick were stamped 0: their idle time starts now.
             if s.now_ms == 0 {
                 let all = s.sessions.values_view_mut()
-                for one in mut all { one.idle_since = now_ms }
+                for one in mut all { one.idle_since = now_ms; one.touched = now_ms }
             }
             s.now_ms = now_ms
             let idle_ms = s.limits.idle_ms
+            for i in 0..s.sessions.len() {
+                let one = s.sessions.values_view()[i]
+                if one.uploads.len() == 0 { continue }
+                let gone = one.streams == 0 && now_ms - one.idle_since >= idle_ms
+                if gone || now_ms - one.touched >= UPLOAD_IDLE_MS { drop_uploads<M>(mut s, i) }
+            }
             s.sessions.retain { _, one => one.streams > 0 || now_ms - one.idle_since < idle_ms }
             let sent: Vec<Sent<Msg>> = []
             let changed: Vec<u64> = []

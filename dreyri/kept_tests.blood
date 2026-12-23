@@ -170,7 +170,7 @@ test "SIGTERM stops the server at the next tick" {
     provide { std.sys.Signals.Test, KApp.Live(Store.new<T>()), http.SseHub.None } {
         let lane = Lane.new()
         defer lane.release()
-        provide { Push(lane) } {
+        provide { std.sys.MemFs(), Push(lane) } {
             assert http.Ticker.on_tick(1000) is .Continue
             std.sys.Signals.Test.inject(.Term)
             assert http.Ticker.on_tick(2000) is .Stop

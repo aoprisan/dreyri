@@ -83,7 +83,9 @@ pub fn View.checkbox<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], check
 }
 
 /// A form that sends `msg` with its named fields (see `Input.get`) when submitted.
-/// Its buttons are disabled until the server has answered.
+/// Its buttons are disabled until the server has answered. An `input` of type `file` in it needs
+/// `Options.uploads`; see `Input.file`. While files are on their way, `#dreyri` has `data-uploading` with
+/// the percentage, for the app's CSS.
 pub fn View.form<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], msg: Msg, body: (mut View<Msg>) -> ()) {
     let all = with_message(attrs, "data-dreyri-submit", std.json.encode<Msg>(msg))
     v.buf.open("form", all)

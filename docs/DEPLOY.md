@@ -144,6 +144,18 @@ A new version of dreyri with another browser script makes all tabs reload.
 A job that takes longer than 10 seconds is not waited for: its page gets the message for when there is no
 answer. The process itself ends once that job is done.
 
+## Files
+
+With `Options.uploads`, files that come with a form wait in that folder until the work on them is done. Only its
+owner can read it. It has to be the app's own: at the start, dreyri removes files named `dreyri-….upload` that no
+session waits for. A file that `Work` moves should stay on the same disk, or moving it fails.
+
+By default a file has at most 10 MB, and all that wait together 1 GB: see `Limits.max_upload` and
+`max_uploads_in_all`. The proxy needs no change, because files come in pieces of 256 KB.
+
+What someone uploads can be anything, whatever its name says. If you serve such files, do it from another
+domain, or a page among them can act as your app.
+
 ## Backups
 
 Don't copy `guestbook.db` while the app runs: the last names may still be in `guestbook.db-wal`. SQLite's

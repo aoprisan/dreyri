@@ -6,7 +6,7 @@ namespace dreyri
 
 /// One session. `model` is JSON of its own, so that one that this version can't read spoils no other.
 @derive(std.Json)
-priv struct KeptSession { sid: str, addr: str, topics: Vec<str>, version: u64, last: u64, model: str }
+priv struct KeptSession { sid: str, addr: str, topics: Vec<str>, version: u64, last: u64, uploads: Vec<Upload>, model: str }
 
 /// `client` is the browser script that the open tabs run.
 @derive(std.Json)
@@ -42,8 +42,10 @@ priv fn save<M: Live<Msg> + std.Json, Msg: std.Json + std.Clone>(mut s: Store<M>
     }
     let out: Vec<KeptSession> = []
     for i in 0..s.sessions.len() {
+        let all = s.sessions.values_view_mut()
+        let uploads = std.mem.replace(mut all[i].uploads, Vec.new())
         let one = s.sessions.values_view()[i]
-        out.push(KeptSession { sid: s.sessions.keys_view()[i].clone(), addr: one.addr.clone(), topics: one.topics.clone(), version: one.version, last: one.last, model: std.json.encode<M>(one.model) })
+        out.push(KeptSession { uploads, sid: s.sessions.keys_view()[i].clone(), addr: one.addr.clone(), topics: one.topics.clone(), version: one.version, last: one.last, model: std.json.encode<M>(one.model) })
     }
     s.sessions.clear()
     s.waiting = 0
@@ -59,7 +61,8 @@ priv fn load<M: Live<Msg> + std.Json, Msg>(mut s: Store<M>, text: str) -> Answer
         let model = std.json.decode<M>(one.model) catch { std.json.Bad { .. } => continue }
         let html = render<M, Msg>(model)
         let title = model.title()
-        s.sessions.insert(one.sid.clone(), Session { model, addr: one.addr.clone(), topics: one.topics.clone(), title, html, version: one.version.saturating_add(1), last: one.last, kept: true, idle_since: s.now_ms })
+        for u in one.uploads { s.held = s.held.saturating_add(u.size) }
+        s.sessions.insert(one.sid.clone(), Session { model, uploads: one.uploads.clone(), touched: s.now_ms, addr: one.addr.clone(), topics: one.topics.clone(), title, html, version: one.version.saturating_add(1), last: one.last, kept: true, idle_since: s.now_ms })
     }
     .Unchanged
 }

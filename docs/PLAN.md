@@ -93,5 +93,18 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: a browser check restarts an app with a worker, and the tab keeps its page, a click made
   meanwhile counts once, and no page waits forever. Another kills it, and finds no old state.
 
+# v0.4: more kinds of input
+
+## 13. Files in forms (done)
+- An `input` of type `file` in a `v.form` works. `update` gets each file's name, size and path from
+  `input.file("doc")`, never its content. `Work` reads or moves it.
+- The browser sends files in pieces ahead of the message, so clicks don't wait, a lost piece goes again,
+  and an upload carries on after a clean restart.
+- The path is the server's own. dreyri removes the file when the work is done, when nobody claims it, and
+  after a crash.
+- Limits on the size of a file, files per session, and bytes on the disk in all.
+- Done when: browser checks show a file of several pieces arrive whole, one that is refused, and a
+  restart and a crash halfway. The fuzzer covers the new calls.
+
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

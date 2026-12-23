@@ -133,7 +133,7 @@ priv fn finish(job: Job, answer: Option<str>) needs { Runtime, http.SseHub } {
 /// The way back onto the server's thread. `http.WorkerLane` is meant for HTTP requests that take long,
 /// but the server's loop also gives it a handle to wake the loop with. Once woken it calls
 /// `drain_into`, and right after that it flushes the event streams.
-priv layer OnLane(lane: view Lane): http.WorkerLane needs { Runtime, http.SseHub } {
+priv layer OnLane(lane: view Lane): http.WorkerLane needs { Runtime, http.SseHub, std.sys.Fs } {
     fn is_active() -> bool { true }
     fn is_closed() -> bool { false }
     fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
@@ -149,6 +149,7 @@ priv layer OnLane(lane: view Lane): http.WorkerLane needs { Runtime, http.SseHub
     fn drain_into(_reactor_id: u64, mut _out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
         take_answers(lane)
         hand_out(lane)
+        remove_dropped()
         0
     }
     fn in_flight() -> u64 { 0 }

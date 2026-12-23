@@ -1,0 +1,104 @@
+/// Counts the words in text files. It shows how a file gets from a form to the worker's thread.
+/// It keeps the files in `uploads`, in the folder it is started in, until they are counted.
+namespace words
+
+@derive(Default, std.Json)
+pub struct Words { counted: Vec<Count>, busy: bool, problem: str }
+
+@derive(std.Json)
+pub struct Count { name: str, lines: u64, words: u64 }
+
+@derive(std.Json)
+pub enum Msg {
+    Add
+    /// For `Work`. The answer is `Counted`.
+    Read { file: dreyri.File }
+    Counted { count: Count }
+    Failed
+}
+
+impl dreyri.Live<Msg> for Words {
+    fn title(_m: Words) -> str { "Words" }
+    fn style(_m: Words) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:30rem;padding:0 1rem}form{display:grid;gap:.5rem;justify-items:start}input,button{font:inherit}.error{color:#b91c1c;margin:0}#dreyri[data-uploading]::after{content:'Sending ' attr(data-uploading) '%'}#dreyri[data-failed]::after{content:'The file could not be sent. Try again.'}" }
+
+    fn update(mut m: Words, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Add => {
+                m.problem = ""
+                let .Some(file) = input.file("text") else { m.problem = "Choose a file first"; return }
+                if file.path == "" { m.problem = "That file is too large"; return }
+                m.busy = true
+                fx.ask(Msg.Read { file }, Msg.Failed)
+            }
+            .Counted(count) => {
+                m.busy = false
+                if m.counted.len() < 100 { m.counted.push(count.clone()) }
+            }
+            .Failed => { m.busy = false; m.problem = "That is not a text file" }
+            // Only `fx.ask` gets this to `Work`. A client that sends it gets nothing.
+            .Read(_) => {}
+        }
+    }
+
+    fn view(m: Words, mut v: dreyri.View<Msg>) {
+        v.leaf("h1", [], "Words")
+        v.form([], Msg.Add, { mut v =>
+            v.field([("type", "file"), ("accept", "text/*,.md")], name: "text", label: "A text file", error: m.problem.clone())
+            v.leaf("button", [], "Count")
+        })
+        if m.busy { v.leaf("p", [("id", "busy")], "Counting") }
+        v.el("ul", [], { mut v => for c in m.counted { v.leaf("li", [], "${c.name}: ${c.words} words in ${c.lines} lines") } })
+    }
+}
+
+@derive(dreyri.KeptApp)
+priv struct App { model: Words, msg: Msg }
+
+priv fn count(name: str, text: str) -> Count {
+    let words: u64 = 0
+    let lines: u64 = 0
+    for line in text.split("\n") {
+        if line.trim() != "" { lines += 1 }
+        for word in line.split(" ") { if word.trim() != "" { words += 1 } }
+    }
+    Count { name: name.clone(), lines, words }
+}
+
+priv layer Counter: dreyri.Work needs { std.sys.Fs } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        let .Read(file) = msg else { return .None }
+        // dreyri removes the file afterwards. An app that keeps it moves it from `file.path` here.
+        let text = std.sys.Fs.read_text(file.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
+        .Some(std.json.encode<Msg>(Msg.Counted { count: count(file.name, text) }))
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, App.Live(dreyri.Store.new<Words>()) } {
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork {
+                defer lane.abandon()
+                provide { Counter } { lane.run() }
+            }
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            std.sys.Stdio.eprintln("http://localhost:8086")
+            dreyri.serve_with(8086, lane, dreyri.Options { keep: "words.json", uploads: "uploads" })?
+        }
+    }
+}
+
+test "words are counted, and empty lines are not" {
+    let c = count("a", "one two\n\n  three\n")
+    assert c.words == 3 && c.lines == 2
+}
+
+test "a file that was refused is said to be too large" {
+    let m: Words = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Add, dreyri.Input { files: [dreyri.File { field: "text", name: "a", size: 9, path: "" }] }, mut fx)
+    assert m.problem == "That file is too large" && !m.busy
+}

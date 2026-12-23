@@ -17,7 +17,7 @@ def start(name, port, cwd=None):
 
 def main():
     folder = tempfile.TemporaryDirectory()  # For the guestbook's database.
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084, folder.name), "guestbook": start("guestbook", 8085, folder.name), "words": start("words", 8086, folder.name)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -363,6 +363,71 @@ def main():
             expect(j.locator("#clicks")).to_have_text("0", timeout=15000)
             expect(j.locator("#dreyri[data-online]")).to_be_visible(timeout=15000)
             print("ok  a crash brings back no old state")
+
+            store = Path(folder.name) / "uploads"
+            def emptied():
+                for _ in range(50):
+                    if not list(store.iterdir()): return
+                    w.wait_for_timeout(100)
+                raise AssertionError(list(store.iterdir()))
+            def text(name, words): return {"name": name, "mimeType": "text/plain", "buffer": b"word \n" * words}
+            w = tab("http://localhost:8086"); w.evaluate("window.same = true")
+            assert store.stat().st_mode & 0o777 == 0o700
+            w.click("button"); expect(w.locator("#text-error")).to_have_text("Choose a file first")
+            # The answer to the second piece is lost, so it goes twice.
+            pieces = []
+            def lossy(route):
+                pieces.append(route.request.headers["x-dreyri-upload"])
+                if len(pieces) == 2: route.fetch(); route.abort()
+                else: route.continue_()
+            w.route("**/_dreyri/upload", lossy)
+            w.set_input_files("#text", text("<b>../../long.txt", 100000)); w.click("button")
+            assert w.input_value("#text") == ""
+            expect(w.locator("#dreyri[data-uploading]")).to_be_visible()
+            expect(w.locator("li")).to_have_text("<b>../../long.txt: 100000 words in 100000 lines", timeout=10000)
+            expect(w.locator("#dreyri[data-uploading]")).to_have_count(0)
+            assert pieces == ["1 0 600000", "1 262144 600000", "1 262144 600000", "1 524288 600000"], pieces
+            w.unroute("**/_dreyri/upload")
+            w.set_input_files("#text", text("empty.txt", 0)); w.click("button")
+            expect(w.locator("li")).to_have_count(2); expect(w.locator("li").last).to_have_text("empty.txt: 0 words in 0 lines")
+            w.set_input_files("#text", text("huge.txt", 1700000)); w.click("button")
+            expect(w.locator("#text-error")).to_have_text("That file is too large")
+            w.set_input_files("#text", {"name": "a.png", "mimeType": "image/png", "buffer": b"\x89PNG\xff\xfe"}); w.click("button")
+            expect(w.locator("#text-error")).to_have_text("That is not a text file")
+            emptied()
+            print("ok  files arrive whole, in pieces, and are removed after the work")
+
+            w.route("**/_dreyri/upload", lambda route: route.fulfill(status=400))
+            w.set_input_files("#text", text("again.txt", 3)); w.click("button")
+            expect(w.locator("#dreyri[data-failed]")).to_be_visible()
+            assert w.input_value("#text").endswith("again.txt")
+            expect(w.locator("button")).to_be_enabled()
+            w.unroute("**/_dreyri/upload"); w.click("button")
+            expect(w.locator("li").last).to_have_text("again.txt: 3 words in 3 lines")
+            expect(w.locator("#dreyri[data-failed]")).to_have_count(0)
+            print("ok  a file that could not be sent is still chosen")
+
+            # Both restarts come after the first piece. A clean one goes on from there.
+            def halfway(name):
+                held = []
+                def hold(route): held.append(route) if " 262144 " in route.request.headers["x-dreyri-upload"] else route.continue_()
+                w.route("**/_dreyri/upload", hold)
+                w.set_input_files("#text", text(name, 100000)); w.click("button")
+                for _ in range(50):
+                    if held: break
+                    w.wait_for_timeout(100)
+                assert len(list(store.iterdir())) == 1
+                return held[0]
+            piece = halfway("half.txt")
+            stop("words"); piece.abort(); w.unroute("**/_dreyri/upload")
+            servers["words"] = start("words", 8086, folder.name)
+            expect(w.locator("li").last).to_have_text("half.txt: 100000 words in 100000 lines", timeout=15000)
+            assert w.evaluate("window.same"); emptied()
+            piece = halfway("lost.txt")
+            servers["words"].kill(); servers["words"].wait(); piece.abort(); w.unroute("**/_dreyri/upload")
+            servers["words"] = start("words", 8086, folder.name)
+            expect(w.locator("li")).to_have_count(0, timeout=15000); emptied()
+            print("ok  an upload carries on after a restart, and a crash leaves no files behind")
 
             # What was typed survives a restart: half typed, refused, sent meanwhile, or in a field that
             # only comes back later. `stored` is what the script kept for the reload.

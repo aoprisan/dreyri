@@ -53,6 +53,7 @@ just run todo     # http://localhost:8081
 just run chat     # http://localhost:8082, in two tabs
 just run notes    # http://localhost:8083, several pages
 just run guestbook # http://localhost:8085, kept in SQLite
+just run words    # http://localhost:8086, files from a form
 just test
 ```
 

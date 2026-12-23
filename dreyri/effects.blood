@@ -46,9 +46,9 @@ pub fn Effects.publish<Msg>(mut fx: Effects<Msg>, topic: str, move msg: Msg) { f
 /// client can send the same `Msg` to its own session. It can't reach `Work`, which only this does.
 pub fn Effects.ask<Msg>(mut fx: Effects<Msg>, move msg: Msg, move otherwise: Msg) { fx.todo.push(.Ask { msg, otherwise }) }
 
-/// Something for `Work` to do. Both messages are JSON.
+/// Something for `Work` to do. Both messages are JSON. `files` can be removed once it is done.
 @derive(Eq, Show)
-pub struct Job { priv sid: str, priv msg: str, priv otherwise: str }
+pub struct Job { priv sid: str, priv msg: str, priv otherwise: str, priv files: Vec<File> = [] }
 
 priv fn sent_by<Msg>(from: u64, move fx: Effects<Msg>) -> Vec<Sent<Msg>> {
     let out: Vec<Sent<Msg>> = []

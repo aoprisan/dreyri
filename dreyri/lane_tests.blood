@@ -131,7 +131,7 @@ test "a tick hands out the jobs itself" {
         lane.close()
         open("a")
         let _ = say("a", .Ask(1))
-        provide { Push(lane) } { let _ = http.Ticker.on_tick(1000) }
+        provide { std.sys.MemFs(), Push(lane) } { let _ = http.Ticker.on_tick(1000) }
         assert html_of("a").contains("failed 0")
     }
 }
