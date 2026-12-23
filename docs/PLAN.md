@@ -106,5 +106,21 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: browser checks show a file of several pieces arrive whole, one that is refused, and a
   restart and a crash halfway. The fuzzer covers the new calls.
 
+## 14. REST routes next to the pages
+The spike is done: an API made with Blood's `@derive(http.Api)` runs on the thread of `Work` (see the design).
+- `Options.api: "/api"` sends every request below that path to the worker. Apps without it behave as now, and
+  so does `Lane.run`. The app calls `Lane.run_with_api` instead, inside a `provide` with its `http.App`.
+- A handler reaches open tabs with a typed `publish(topic, msg)`. Tabs are told before the caller is answered.
+- Requests have limits of their own: size, how many wait, and how many per address. An API that is flooded must
+  not hold up the jobs of the pages for long.
+- A request that a browser sends from another site is refused, unless the app allows it. Without that, any web
+  page could post to an API that has no token: Blood takes JSON whatever its `Content-Type` says.
+- Decide what a stop does to a call that takes longer than half a second: in the spike it was cut off without
+  an answer, although its work was done.
+- `examples/guestbook` stays as it is, because it is the tutorial. A new example shows an API with a token.
+- The guide says how to check a token, and what to log.
+- Done when: a browser check posts to the API and sees the result in two open tabs without a reload, and other
+  checks cover a slow call, too many calls, a call from another site, and a stop in the middle of one.
+
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

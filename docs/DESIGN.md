@@ -153,6 +153,38 @@ What went wrong, so what a real version has to do:
 - Save after the server has stopped serving, not when the signal comes: requests still arrive in between.
 - Every model needs `std.Json`, so asking it of all apps would break those that exist.
 
+## Spike: can an app serve a REST API too?
+
+Yes, on Blood 0.0.19, in the same process and on the same port. In a copy of this repository the guestbook got
+`GET` and `POST /api/names`, written as an ordinary `@derive(http.Api)` service on top of SQLite.
+
+How it works: routes with `BodyPlan.Worker` go to `http.WorkerLane`, which `Lane` already replaces. So `Lane`
+queues the request with the jobs. The worker's thread finds the route and runs the handler with
+`http.dispatch`, and the answer goes back through `drain_into`. The server only knows `/api/*rest`. The app's
+own routes are compiled on the worker's thread, because the database can't leave it.
+
+| One Linux machine, one worker | Median | Worst |
+|---|---|---|
+| Read the names (300 times, one connection) | 0.1 ms | 0.4 ms |
+| Save a name, with two tabs that show each one (300 times) | 0.3 ms | 4.5 ms |
+
+A name posted to the API stood in both open tabs after 10 ms, and still did so after a restart that the tabs
+outlived. 404, 405, broken JSON, a wrong token and a body over the limit got the answers they should.
+
+What a real version has to deal with:
+
+- **One line for everything.** Behind a handler that took 1.5 s, another call waited 1.4 s, and a page's
+  job would too. The pages themselves did not: one loaded in 0.5 ms meanwhile.
+- **Too many calls are refused, not queued.** Of 100 at once behind the slow one, 65 were answered and 35 got
+  503 with `Retry-After: 1`. The limit of 64 is for everyone together, so one client can use it up.
+- **A stop cuts off a slow call.** After SIGTERM the server waits half a second (`drain_ms`). A call that needed
+  1.3 s more lost its connection, while its handler still ran to the end. Its client can't know that.
+- **JSON is accepted whatever `Content-Type` says**, also none. A page of another site can send such a request
+  without asking first. A token in a header prevents that, and so does looking at `Sec-Fetch-Site`.
+- Every route needs an id of its own, also those that one handler serves (`DuplicateRouteId`).
+
+Not tried: an API behind the proxies of the guide, large answers, and streams.
+
 ## Files that come with a form
 
 - **In pieces of 256 KB, each its own POST.** Blood's HTTP server keeps a whole body in memory: its plan to

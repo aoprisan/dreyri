@@ -76,6 +76,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 - `SignalWatcher` is not `shareable`. In a `Mutex` it can cross a `fork`.
 - `Channel` and `Task` are linear: a `?` between making one and releasing it is refused. Use `defer`, or
   catch the failure first.
+- `Channel.release` refuses a channel of a linear type. Use `close_drain`, and end each item there.
 - `std.Json` refuses an object without a key for a `Vec` field, unless the field has a default (`= []`). An
   `Option` field may be missing.
 - `std.sys.Signals.open` only protects the thread that calls it and those it starts later. Open it before
