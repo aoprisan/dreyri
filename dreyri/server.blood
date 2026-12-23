@@ -26,6 +26,8 @@ pub struct Options {
     /// A folder for files that come with a form, such as `uploads`. It is made if it isn't there. Two apps
     /// can't share one: each removes what it doesn't know. When this is empty, a form with a file fails.
     pub uploads: str = ""
+    /// The name of the cookie that `Live.recognise` gets. dreyri never sets one: see `examples/tickets`.
+    pub cookie: str = ""
     /// Requests to this path and below it, such as `/api`, go to the `http.App` in `Lane.run_api`. Empty means
     /// that there is no API. Everybody who reaches the server can call it: check a token in the handlers.
     pub api: str = ""
@@ -69,7 +71,7 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
         match req.route_id {
-            ROUTE_HOME | ROUTE_PAGE => .Reply(page(req, address(req, options)))
+            ROUTE_HOME | ROUTE_PAGE => .Reply(page(req, options))
             ROUTE_CLIENT => .Reply(http.Response.text(200, CLIENT_JS.clone())
                 .with_content_type("text/javascript; charset=utf-8")
                 .with_header("Cache-Control", "no-cache")
@@ -145,13 +147,14 @@ priv fn address(req: http.Request, options: Options) -> str {
     all[all.len() - 1].trim()
 }
 
-priv fn page(req: http.Request, addr: str) -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
+priv fn page(req: http.Request, options: Options) -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
     let sid = new_sid() catch { std.os.Errno { .. } => return http.Response.status(503) }
     let url = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(404)
     if url.starts_with("/_dreyri/") { return http.Response.status(404) }
     let query = std.text.from_utf8_slice(req.query()) ?? ""
     if query != "" { url.push("?$query") }
-    let opened = Runtime.run(.Open { sid: sid.clone(), url, addr: addr.clone() })
+    let cookie = if options.cookie == "" { "" } else { http.Cookie.get(req.header("Cookie") ?? "", options.cookie) ?? "" }
+    let opened = Runtime.run(.Open { sid: sid.clone(), url, addr: address(req, options), cookie })
     if opened is .NotFound { return http.Response.status(404) }
     if opened is .TooMany { return http.Response.status(429) }
     let .Page { title, style, html, others } = opened else { return http.Response.status(503) }
@@ -169,7 +172,8 @@ priv fn page(req: http.Request, addr: str) -> http.Response needs { Runtime, htt
     http.Response.html(200, b.finish())
         .with_header("Cache-Control", "no-store")
         .with_header("Content-Security-Policy", CSP)
-        .with_header("Referrer-Policy", "no-referrer")
+        // Not `no-referrer`: then browsers hide the `Origin` of a form too, and `from_other_site` needs it.
+        .with_header("Referrer-Policy", "same-origin")
         .with_header("X-Content-Type-Options", "nosniff")
 }
 

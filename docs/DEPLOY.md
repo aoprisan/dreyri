@@ -162,6 +162,17 @@ With `Options.api`, requests below that path go to the app's API: see `examples/
 - Browsers can't change anything through it from another site, unless you set `Options.api_other_sites`.
 - Each call that publishes renders every tab that listens: with 5,000 tabs, about 50 ms of the server's time.
 
+## Accounts
+
+For an app that people sign in to, such as `examples/tickets`:
+
+- **It needs HTTPS.** Without it the browser throws the cookie away, and signing in seems to do nothing.
+- The proxy has to pass on the `Host` header, as the configurations above do. Set `Options.address_header` too, so
+  that one client can't keep the API busy with wrong passwords.
+- Whoever can write `Options.keep` or the database can be anyone. Keep both readable only for the app's user.
+- Make accounts as that user, in the app's folder: `echo 'a long password' | tickets add ada`. It works while the
+  app runs. Leave a space before the `echo`, and most shells don't keep the line in their history.
+
 ## Files
 
 With `Options.uploads`, files that come with a form wait in that folder until the work on them is done. Only its

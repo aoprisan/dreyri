@@ -1,0 +1,186 @@
+/// Accounts: names and passwords, and who is signed in where.
+///
+/// The browser has a random token in a cookie that scripts can't read. The database knows only its hash, so
+/// whoever reads the database can't sign in with what is there. The same goes for passwords, whose hash is
+/// slow to compute on purpose.
+namespace tickets
+
+/// The cookie. A name with `__Host-` would be stricter, but such a cookie needs HTTPS, also on your own machine.
+priv const COOKIE: str = "tickets"
+/// Seconds until one has to sign in again.
+priv const SIGNED_IN: i64 = 14 * 24 * 3600
+/// Wrong passwords for one name until it has to wait, and how many seconds.
+priv const TRIES_AT_NAME: i64 = 10
+priv const WAIT: i64 = 15 * 60
+
+/// For `sql.exec_script`, next to `SCHEMA`.
+priv const ACCOUNTS: str = "CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT NOT NULL, password TEXT NOT NULL, wrong INTEGER NOT NULL DEFAULT 0, last_wrong INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS logins(id TEXT PRIMARY KEY, name TEXT NOT NULL, until INTEGER NOT NULL)"
+
+@derive(sql.Row)
+priv struct User { salt: str, password: str, wrong: i64, last_wrong: i64 }
+
+@derive(sql.Row)
+priv struct Login { name: str }
+
+/// What the database knows of a token, and `""` for no token.
+pub fn login_id(token: str) -> str { if token == "" { "" } else { std.enc.hex_32(std.crypto.sha256(token)) } }
+
+/// The topic of one login: its tabs hear there that it ended.
+pub fn login_topic(id: str) -> str { "login-$id" }
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// 128 random bits in hex.
+priv fn random_hex() -> str needs { std.sys.Random } fails { std.os.Errno } { std.enc.hex_str(std.sys.Random.bytes(16)?) }
+
+/// Argon2id with 19 MiB and two rounds, as OWASP advises. It takes about 10 ms.
+priv fn slow_hash(password: str, salt: str) -> str {
+    std.enc.hex_str(std.crypto.argon2id(password, salt, 19_456, 2, 1, 32) ?? return "")
+}
+
+/// Why this can't be an account, or `""`.
+pub fn unfit(name: str, password: str) -> str {
+    if name == "" || name.len() > 40 || name.trim() != name { return "A name has 1 to 40 letters, and no space around it" }
+    if password.len() < 10 || password.len() > 200 { return "A password has 10 to 200 letters" }
+    ""
+}
+
+/// Makes an account, or gives an old one a new password and ends its logins.
+pub fn set_user(name: str, password: str) needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    let salt = random_hex()?
+    let _ = sql.exec("INSERT INTO users(name, salt, password) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET salt = excluded.salt, password = excluded.password, wrong = 0", [sql.text(name), sql.text(salt), sql.text(slow_hash(password, salt))])?
+    let _ = sql.exec("DELETE FROM logins WHERE name = ?", [sql.text(name)])?
+}
+
+pub fn remove_user(name: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM users WHERE name = ?", [sql.text(name)])?
+    let _ = sql.exec("DELETE FROM logins WHERE name = ?", [sql.text(name)])?
+}
+
+/// The token for the cookie, or `.None` when the name or the password is wrong.
+pub fn sign_in(name: str, password: str) -> Option<str> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    // A name that nobody has costs as much time as another, so that the answer doesn't tell which there are.
+    let user = User { salt: "0000000000000000", password: "", wrong: 0, last_wrong: 0 }
+    for u in sql.query_as<User>("SELECT salt, password, wrong, last_wrong FROM users WHERE name = ?", [sql.text(name)])? { user = u.clone() }
+    let at = now()
+    if user.wrong >= TRIES_AT_NAME && at - user.last_wrong < WAIT { return .None }
+    let given = if password.len() > 200 { "" } else { slow_hash(password, user.salt) }
+    if given == "" || !std.crypto.ct_eq(given, user.password) {
+        // After the wait it counts from the start.
+        let wrong = if at - user.last_wrong < WAIT { user.wrong + 1 } else { 1 }
+        let _ = sql.exec("UPDATE users SET wrong = ?, last_wrong = ? WHERE name = ?", [sql.int(wrong), sql.int(at), sql.text(name)])?
+        return .None
+    }
+    let token = random_hex()?
+    let _ = sql.exec("UPDATE users SET wrong = 0 WHERE name = ?", [sql.text(name)])?
+    let _ = sql.exec("DELETE FROM logins WHERE until <= ?", [sql.int(at)])?
+    let _ = sql.exec("INSERT INTO logins(id, name, until) VALUES(?, ?, ?)", [sql.text(login_id(token)), sql.text(name), sql.int(at + SIGNED_IN)])?
+    .Some(token)
+}
+
+/// Who is signed in with this login, or `""`.
+pub fn who(id: str) -> str needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    for l in sql.query_as<Login>("SELECT name FROM logins WHERE id = ? AND until > ?", [sql.text(id), sql.int(now())])? { return l.name.clone() }
+    ""
+}
+
+/// Ends a login, and tells its tabs.
+pub fn sign_out(id: str) needs { sql.Db, dreyri.Topics } fails { sql.Error } {
+    let _ = sql.exec("DELETE FROM logins WHERE id = ?", [sql.text(id)])?
+    dreyri.publish(login_topic(id), Msg.You { name: "" })
+}
+
+/// Where to go after signing in: a page of this app, or `/`. The form can hold anything, also an address
+/// elsewhere, such as `//example.com`.
+pub fn back_to(next: str) -> str {
+    if !next.starts_with("/") || next.starts_with("//") || next.len() > 200 { return "/" }
+    for i in 0..next.len() {
+        let b = next.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+        if !(plain || b == '/' || b == '?' || b == '=' || b == '-' || b == '_') { return "/" }
+    }
+    next.clone()
+}
+
+priv const SIGN_IN: u32 = 1001
+priv const SIGN_OUT: u32 = 1002
+
+/// The two forms, in front of the API. They are ordinary ones, not messages: only an answer to an ordinary
+/// request can set a cookie. dreyri refuses them from other sites, like everything else below `/api`.
+priv layer Door: http.App needs { http.App, sql.Db, dreyri.Topics, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        b.add(.Post, "/api/sign-in", SIGN_IN)?
+        b.add(.Post, "/api/sign-out", SIGN_OUT)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_id != SIGN_IN && req.route_id != SIGN_OUT { return http.App.handle(mut req) }
+        let old = login_id(http.Cookie.get(req.header("Cookie") ?? "", COOKIE) ?? "")
+        let form = http.Form.parse(std.text.from_utf8_slice(req.body_bytes()) ?? "")
+        let next = back_to(http.Form.get_cloned(form, "next") ?? "/")
+        let token = ""
+        try {
+            if req.route_id == SIGN_IN {
+                let name = (http.Form.get_cloned(form, "name") ?? "").trim()
+                let found = sign_in(name, http.Form.get_cloned(form, "password") ?? "")?
+                token = found ?? return go("/sign-in?problem=wrong&next=$next")
+            }
+            if old != "" { sign_out(old)? }
+        } catch {
+            std.os.Errno { .. } => return not_now("no random numbers")
+            err => return not_now("$err")
+        }
+        let host = req.header("Host") ?? ""
+        // Everywhere but on your own machine the browser keeps it only with HTTPS.
+        let secure = !(host.starts_with("localhost:") || host.starts_with("127.0.0.1:"))
+        let set = http.Cookie.format(COOKIE, token, http.CookieOptions { secure, max_age: .Some(if token == "" { 0u64 } else { SIGNED_IN.to_u64() }) }) ?? ""
+        go(next).with_header("Set-Cookie", set)
+    }
+}
+
+priv fn not_now(why: str) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("tickets: could not sign in or out ($why)")
+    http.Response.text(503, "The database did not answer. Go back and try again.")
+}
+
+/// 303: the browser gets the next page, and going back doesn't send the form again.
+priv fn go(to: str) -> http.Response { http.Response.empty(303).with_header("Location", to).with_header("Cache-Control", "no-store") }
+
+test "signing in takes the right password, and ends" {
+    provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed, dreyri.Topics.None } {
+        sql.exec_script(ACCOUNTS)?
+        set_user("ada", "correct horse")?
+        assert sign_in("ada", "correct hors")? is .None
+        assert sign_in("bob", "correct horse")? is .None
+        assert sign_in("ada", "")? is .None
+        let token = sign_in("ada", "correct horse")? ?? ""
+        assert token.len() == 32
+        assert who(login_id(token))? == "ada"
+        // Neither the token itself nor nothing is a login.
+        assert who(token)? == "" && who("")? == "" && login_id("") == ""
+        sign_out(login_id(token))?
+        assert who(login_id(token))? == ""
+    }
+}
+
+test "ten wrong passwords close a name for a while" {
+    provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed, dreyri.Topics.None } {
+        sql.exec_script(ACCOUNTS)?
+        set_user("ada", "correct horse")?
+        set_user("bob", "battery staple")?
+        for _ in 0..TRIES_AT_NAME { assert sign_in("ada", "wrong")? is .None }
+        assert sign_in("ada", "correct horse")? is .None
+        assert sign_in("bob", "battery staple")? is .Some(_)
+        // The random numbers of this test repeat, so a second token would be the same as this one.
+        let _ = sql.exec("DELETE FROM logins", [])?
+        // The clock stands at 0, so this is long ago.
+        let _ = sql.exec("UPDATE users SET last_wrong = ?", [sql.int(-WAIT)])?
+        assert sign_in("ada", "correct horse")? is .Some(_)
+    }
+}
+
+test "after signing in one stays on this site" {
+    for ok in ["/", "/tickets/3", "/?state=done"] { assert back_to(ok) == ok }
+    for bad in ["", "//example.com", "https://example.com", "/\\example.com", "/a\r\nSet-Cookie: x=1", "/%2f", "tickets"] { assert back_to(bad) == "/" }
+}

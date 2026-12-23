@@ -18,6 +18,12 @@ pub trait Live<Msg> {
     /// Any client can send any `Msg` value, so check it as you would check a request body.
     fn update(mut m: Self, msg: Msg, input: Input, mut fx: Effects<Msg>)
     fn view(m: Self, mut v: View<Msg>)
+    /// Whether a client may send `msg`. Refuse here every message that only the server should make: an answer
+    /// of `Effects.ask`, or one that is published. Otherwise a client can say for itself that it is signed in.
+    fn accepts(_m: Self, _msg: Msg) -> bool { true }
+    /// Runs before `start`, with the browser's cookie called `Options.cookie`, or `""` when it has none. It
+    /// can be anything until the app has looked it up.
+    fn recognise(mut _m: Self, _cookie: str) {}
     /// Runs once, before the first render. The place to subscribe to topics.
     fn start(mut _m: Self, mut _fx: Effects<Msg>) {}
     /// Goes to a page: after `start`, and each time the tab follows a `View.link` or goes back. Answer
@@ -50,7 +56,7 @@ pub struct Piece { pub index: u64, pub at: u64, pub len: u64, pub size: u64, pub
 /// One step asked of the engine by the HTTP server.
 pub enum Call {
     /// `url` is a path, with its query if it has one. `addr` is who asks, or `""` when unknown.
-    Open { sid: str, url: str, addr: str = "" }
+    Open { sid: str, url: str, addr: str = "", cookie: str = "" }
     Connect { sid: str }
     Leave { sid: str }
     /// `number` counts the messages and visits of a session, from 1. One that is not above the last one
@@ -103,7 +109,7 @@ pub enum Answer {
     TooLarge
     /// The app has no page at that path.
     NotFound
-    /// The body was not a message of this app.
+    /// The body was not a message of this app, or one that `Live.accepts` refuses.
     Malformed
     /// `Limits.max_sessions` is reached.
     Full
@@ -220,7 +226,7 @@ priv fn put_store<M: std.Portable + std.Storable>(held: std.sync.Mutex<Option<St
 
 priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
-        .Open { sid, url, addr } => {
+        .Open { sid, url, addr, cookie } => {
             if s.sessions.len() >= s.limits.max_sessions { return .Full }
             if addr != "" {
                 let open: u64 = 0
@@ -230,6 +236,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             let model: M = std.Default.default()
             let .Some(at) = Url.parse(url) else { return .NotFound }
             let fx: Effects<Msg> = Effects {}
+            Live.recognise(mut model, cookie)
             Live.start(mut model, mut fx)
             if !Live.visit(mut model, at, mut fx) { return .NotFound }
             s.sessions.insert(sid.clone(), Session { model, addr: addr.clone(), title: "", html: "", idle_since: s.now_ms })
@@ -260,6 +267,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             if had<M>(s, i, number) { return .Updates([]) }
             let wire = std.json.decode<Wire>(body) catch { std.json.Bad { .. } => return .Malformed }
             let msg = std.json.decode<Msg>(wire.msg) catch { std.json.Bad { .. } => return .Malformed }
+            if !s.sessions.values_view()[i].model.accepts(msg) { return .Malformed }
             let .Some(files) = claim<M>(mut s, i, wire.files) else { return .Malformed }
             let input = Input { fields: wire.fields.clone(), files: files.clone() }
             let before = s.jobs.len()

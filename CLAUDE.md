@@ -39,7 +39,8 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/bench_tests.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files), `board` (REST API with a token), `tickets` (a complete app that uses all of it) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files), `board` (REST API with a token), `tickets` (a complete app with accounts that uses all of it) |
+| `docs/tutorials/` | One small app for each page. `just tutorials` compiles and tests the code blocks, in order |
 | `e2e/jobs/` | An app for the browser checks of `Lane` |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
@@ -50,7 +51,8 @@ change what `run` does with input. `just gate` must pass before every commit.
   unchecked `+ - *`, `v[i]` or `s[a..b]` on client-controlled values. Use `saturating_add`,
   `checked_add`, `get_view`.
 - Every value reaches HTML through `View` (escaped). `raw` is only for constants this repo wrote.
-- Messages come from the client, so they are untrusted. A new `Call` gets a hostile-input test.
+- Messages come from the client, so they are untrusted. A new `Call` gets a hostile-input test. An app where it
+  matters who somebody is writes `Live.accepts`.
 - No runtime dependencies in the browser script, and keep it small.
 - New behaviour in the client gets an e2e check. Everything else gets a Blood test.
 
@@ -82,6 +84,7 @@ change what `run` does with input. `just gate` must pass before every commit.
   (`worker_violation`). Provide it in a function that the `fork` calls.
 - `sql.sqlite.Open` fails with `Busy` at once when another thread is opening the same file. Try again.
 - Blood's SQLite refuses a subquery that uses a column of the outer query (`Error.Usage`). Join, or keep a count.
+- In `catch { err => .. }`, `err` can only be used as a value when one type of failure is left. Name the others first.
 - `std.Json` refuses an object without a key for a `Vec` field, unless the field has a default (`= []`). An
   `Option` field may be missing.
 - `std.sys.Signals.open` only protects the thread that calls it and those it starts later. Open it before

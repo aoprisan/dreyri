@@ -393,16 +393,28 @@ def main():
             for page in (one, two): assert page.evaluate("window.same")
             print("ok  what a script sends to the API shows in every open tab, without a reload")
 
-            every, new = tab("http://localhost:8088"), tab("http://localhost:8088/new")
-            new.click("form button"); expect(new.locator("#title-error")).to_have_text("Give the ticket a title")
-            new.fill("#title", "<b>Slow</b>"); new.fill("#text", "since 9:00"); new.click("form button")
+            for name, password in (("ada", "correct horse"), ("bob", "battery staple")):
+                subprocess.run(["bin/tickets", "add", name], cwd=folder.name, input=password, text=True, check=True, executable=os.path.abspath("bin/tickets"), stderr=subprocess.DEVNULL)
+            def sign_in(page, name, password):
+                page.fill("#name", name); page.fill("#password", password); page.click("#sign-in button")
+            here = browser.new_context()
+            def signed(url):
+                page = here.new_page(); page.on("pageerror", lambda e: errors.append(str(e))); page.goto(url); return page
+            every = signed("http://localhost:8088/new")
+            expect(every.locator("h1")).to_have_text("Sign in")
+            sign_in(every, "ada", "wrong horse"); expect(every.locator(".error")).to_be_visible()
+            sign_in(every, "ada", "correct horse"); expect(every.locator("#user")).to_have_text("ada")
+            assert every.url.endswith("/new") and every.evaluate("document.cookie") == ""
+            every.goto("http://localhost:8088"); new = signed("http://localhost:8088/new")
+            new.click("#new button"); expect(new.locator("#title-error")).to_have_text("Give the ticket a title")
+            new.fill("#title", "<b>Slow</b>"); new.fill("#text", "since 9:00"); new.click("#new button")
             expect(every.locator("#tickets a")).to_have_text("<b>Slow</b>")
             new.click("#last"); expect(new.locator("h1")).to_have_text("<b>Slow</b>")
             assert call(8088, "POST", "/api/tickets", {"title": "Disk is full"}, **key)[0] == 201
             expect(every.locator("#tickets a")).to_have_text(["Disk is full", "<b>Slow</b>"])
             new.click("text=In progress"); expect(every.locator("#t1 .state")).to_have_text("In progress")
-            other = tab("http://localhost:8088/tickets/1")
-            new.fill("#who", "Ada"); new.fill("#text", "see the log")
+            other = signed("http://localhost:8088/tickets/1")
+            new.fill("#text", "see the log")
             new.set_input_files("#log", {"name": "a.log", "mimeType": "text/plain", "buffer": b"GET / <i>3 s</i>"}); new.click("#say button")
             expect(other.locator("#comments .text")).to_have_text(["see the log", "GET / <i>3 s</i>"])
             expect(every.locator("#t1 small")).to_have_text("2 comments")
@@ -414,6 +426,22 @@ def main():
             every.go_back(); expect(every.locator("#tickets li")).to_have_count(2)
             assert call(8088, "GET", "/api/tickets/1")[0] == 401
             print("ok  a complete app: pages, a filter, comments with files, and an API, live in every tab")
+
+            stranger = tab("http://localhost:8088/tickets/1")
+            expect(stranger.locator("h1")).to_have_text("Sign in"); assert "Slow" not in stranger.content()
+            sid = stranger.locator("#dreyri").get_attribute("data-sid")
+            for forged in ({"You": {"name": "ada"}}, {"All": {"tickets": []}}, {"Move": {"id": 1, "state": "open"}}, "Create", "Saved"):
+                assert call(8088, "POST", "/_dreyri/event", {"msg": json.dumps(forged), "fields": []}, X_Dreyri_Session=sid)[0] == 400, forged
+            expect(stranger.locator("h1")).to_have_text("Sign in")
+            for path in ("/api/sign-in", "/api/sign-out"): assert call(8088, "POST", path, Sec_Fetch_Site="cross-site")[0] == 403
+            expect(other.locator("#comments strong")).to_have_text(["ada", "ada"])
+            every.click("#sign-out button")
+            for page in (every, new, other):
+                expect(page.locator("h1")).to_have_text("Sign in"); assert "Slow" not in page.content()
+            sign_in(stranger, "bob", "battery staple"); expect(stranger.locator("h1")).to_have_text("<b>Slow</b>")
+            subprocess.run(["bin/tickets", "remove", "bob"], cwd=folder.name, check=True, executable=os.path.abspath("bin/tickets"), stderr=subprocess.DEVNULL)
+            stranger.click("#state >> text=Open"); expect(stranger.locator("h1")).to_have_text("Sign in")
+            print("ok  people sign in and out, in all their tabs, and nobody can say for themselves who they are")
 
             # The page itself comes from port 8087, so to port 8084 it is another site.
             j.evaluate("window.same = true"); j.click("#click"); expect(j.locator("#clicks")).to_have_text("1")

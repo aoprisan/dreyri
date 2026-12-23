@@ -215,6 +215,21 @@ Two connections to one SQLite file wrote side by side for 15 s (57,000 calls, 1,
 **Opening it is different:** when two threads do that at the same time, one gets `Error.Busy` at once. So
 `examples/board` tries again.
 
+## Accounts
+
+dreyri has none: tables, passwords and rules belong to the app. It has the two things that an app can't do itself.
+
+- **It hands over one cookie, and never sets one.** Only the answer to an ordinary request can set a cookie, and a
+  message has none that the browser shows a page for. So the form to sign in goes to the app's `http.App`, below
+  `Options.api`, which also refuses it from other sites. The page then opens anew, with the cookie.
+- **`accepts` stands before `update`.** Answers of `Work` and published messages have the same type as what a button
+  sends, so without it a client could send "you are Ada". It is one function with the few that are allowed. A check
+  in each arm of `update` would be forgotten once. By default everything is allowed, as before.
+- **A tab looks up its login again**, in the example with each job and once a minute. A cookie is only read when a
+  page opens, and a tab can stay open for weeks.
+- **`Referrer-Policy` is `same-origin`.** With `no-referrer`, browsers send `Origin: null` with a form, and an old
+  browser, or one without HTTPS, could then not sign in.
+
 ## Files that come with a form
 
 - **In pieces of 256 KB, each its own POST.** Blood's HTTP server keeps a whole body in memory: its plan to

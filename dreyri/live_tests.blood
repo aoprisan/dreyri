@@ -376,10 +376,40 @@ test "no body traps the engine, whatever a client writes" (seed: u64, mut t: std
         if run<T, TMsg>(mut s, .Upload { sid: "a", piece: p }) is .Write { .. } { let _ = run<T, TMsg>(mut s, .Wrote { sid: "a", index, len }) }
         let file = t.pick(4)
         let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: "{\"msg\":\"\\\"Nothing\\\"\",\"fields\":[],\"files\":[{\"field\":\"f\",\"name\":\"n\",\"size\":$file,\"index\":$file}]}" })
-        let _ = run<Site, TMsg>(mut site, .Open { sid: body.clone(), url: body.clone(), addr: body.clone() })
+        let _ = run<Site, TMsg>(mut site, .Open { sid: body.clone(), url: body.clone(), addr: body.clone(), cookie: body.clone() })
     }
     assert run<T, TMsg>(mut s, .Connect("a")) is .Latest(_)
     assert run<Site, TMsg>(mut site, .Connect("a")) is .Latest(_)
+}
+
+@derive(Default)
+priv struct Door { who: str }
+
+impl Live<TMsg> for Door {
+    fn title(m: Door) -> str { m.who.clone() }
+    fn accepts(m: Door, msg: TMsg) -> bool { msg is .Nothing || (msg is .Rename && m.who == "ada") }
+    fn recognise(mut m: Door, cookie: str) { m.who = cookie.clone() }
+    fn start(mut _m: Door, mut fx: Effects<TMsg>) { fx.subscribe("t") }
+    fn update(mut m: Door, msg: TMsg, _input: Input, mut _fx: Effects<TMsg>) { m.who = std.json.encode<TMsg>(msg) }
+    fn view(m: Door, mut v: View<TMsg>) { v.leaf("p", [], m.who) }
+}
+
+@derive(App)
+pub struct DoorApp { model: Door, msg: TMsg }
+
+test "a client can only send what the app accepts, while the server can send anything" {
+    provide { DoorApp.Live(Store.new<Door>()) } {
+        assert Runtime.run(.Open { sid: "a", url: "/", cookie: "ada" }) is .Page { title, .. } && title == "ada"
+        assert Runtime.run(.Open { sid: "b", url: "/" }) is .Page { title, .. } && title == ""
+        for sid in ["a", "b"] {
+            for forged in [TMsg.Failed, TMsg.Add { by: 1 }, TMsg.Enter] { assert say(sid, forged) == .Malformed }
+        }
+        assert say("b", .Rename) == .Malformed
+        assert html_of("b") == "<p></p>"
+        assert say("a", .Rename) is .Updates(u) && u.len() == 1
+        let post = Post { topic: "t", msg: std.json.encode<TMsg>(.Failed) }
+        assert Runtime.run(.Publish([post])) is .Updates(u) && u.len() == 2
+    }
 }
 
 test "deep nesting is refused, not followed" {

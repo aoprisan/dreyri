@@ -33,8 +33,8 @@ lint:
         echo "${ours:-lint: clean}"
 
 # Run an example: just run counter
-run app="counter":
-    blood run {{app}}.main
+run app="counter" *ARGS:
+    blood run {{app}}.main {{ if ARGS == "" { "" } else { "-- " + ARGS } }}
 
 build:
     mkdir -p bin
@@ -48,9 +48,13 @@ build:
     blood build tickets.main -o bin/tickets
     blood build jobs.main -o bin/jobs
 
+# Builds and tests the apps of docs/tutorials from the text on their pages
+tutorials:
+    python3 docs/tutorials/check.py
+
 # Browser checks (needs: pip install playwright && playwright install chromium)
 e2e: build
     python3 e2e/e2e.py
 
 # Everything, before a commit
-gate: check lint test e2e
+gate: check lint test tutorials e2e

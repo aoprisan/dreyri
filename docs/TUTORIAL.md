@@ -404,11 +404,13 @@ The finished app is [`examples/guestbook`](../examples/guestbook/main.blood), th
 
 ## Where to go next
 
-- **Several pages:** write `visit`, match the address with `url.at("/notes/{id}")`, and link with
-  `v.link`. See [`examples/notes`](../examples/notes/main.blood).
-- **Search as you type:** `v.input` sends a message when the typing pauses. Also in `notes`.
+- **[Several pages](tutorials/PAGES.md)**, with links, addresses and search as you type.
+- **[Files from a form](tutorials/FILES.md)**, read on another thread.
+- **[A REST API](tutorials/API.md)** for scripts, shown in every open tab.
+- **[Accounts](tutorials/ACCOUNTS.md)**: signing in, and staying signed in.
 - **The server speaks first:** write `tick`, which runs about once a second. See
   [`examples/counter`](../examples/counter/main.blood).
 - **Rooms people join and leave:** [`examples/chat`](../examples/chat/main.blood).
+- **A complete app:** [`examples/tickets`](../examples/tickets/main.blood) uses all of this at once.
 - **Putting it online:** [a proxy with HTTPS, limits, backups](DEPLOY.md).
 - **How it works, and its limits:** [the design](DESIGN.md).

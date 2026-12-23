@@ -24,6 +24,15 @@ test "the page opens a session that messages can reach" {
     }
 }
 
+test "the page gets the one cookie that the app asked for" {
+    for (name, header, who) in [("login", "x=1; login=ada; y=2", "ada"), ("login", "xlogin=eve", ""), ("", "login=ada", "")] {
+        provide { std.sys.Random.Fixed, std.sys.MemFs(), DoorApp.Live(Store.new<Door>()), http.SseHub.None, Server(Options { cookie: name.clone() }) } {
+            let page = http.call_exchange(http.TestReq.get("/").header("Cookie", header))
+            assert (std.text.from_utf8_slice(page.body) ?? "").contains("<title>$who</title>")
+        }
+    }
+}
+
 test "a repeat is answered like the first, and a number must be one" {
     provide { std.sys.Random.Fixed, std.sys.MemFs(), TApp.Live(small()), http.SseHub.None, Server(Options {}) } {
         let sid = sid_of(std.text.from_utf8_slice(http.call_exchange(http.TestReq.get("/")).body) ?? "")
