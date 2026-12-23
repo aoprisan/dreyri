@@ -67,6 +67,9 @@ change what `run` does with input. `just gate` must pass before every commit.
 - `http.Form.parse` and `Mutex` don't run on the VM, so a test that uses them can't be fuzzed.
 - A `bench fn` in a file that a dependent app compiles needs a machine grant there. Files named
   `*_tests.blood` stay out of dependents.
+- Services that aren't `shareable`, such as `sql.Db`, don't cross a `fork`. Provide them inside it.
+- `Channel` and `Task` are linear: a `?` between making one and releasing it is refused. Use `defer`, or
+  catch the failure first.
 - `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
 
 Add to this list when you hit a new one.

@@ -39,5 +39,31 @@ The feature that makes a demo worth showing: several people on one page.
 - Done: README with a short screen recording, a tutorial, CI, the MIT licence and tag v0.1.0.
 - Submit to the awesome-blood lists.
 
+# v0.2: apps that keep their data
+
+The spike is done: a database can work on its own thread (see the design).
+
+## 7. Storage
+- `fx.ask(msg)` in `Effects`: the app's `Work` layer gets `msg` on the worker's thread, and its answer
+  arrives in `update` as another `Msg`. dreyri itself does not depend on a database.
+- `Lane`: the jobs, the answers and the wake-up. `serve` works without one, as it does now.
+- Decide and test what `update` sees when the queue is full, the work fails, or the session is gone.
+  Nothing is dropped silently.
+- A session has a limit on jobs that are waiting, so one client can't fill the queue.
+- Jobs asked for in `tick` start at once. In the spike they wait for the next turn of the server's loop.
+- Done when: the engine's part has Blood tests, `just fuzz` covers it, and a browser check shows that
+  other tabs stay quick while a job is slow.
+
+## 8. A guestbook that lasts
+- `examples/guestbook` on SQLite (`sql.sqlite`): names survive a restart, and a new tab sees them.
+- The tutorial gets a section on it.
+- Done when: a browser check restarts the server and finds the names.
+
+## 9. Putting it online
+- A guide: TLS proxy, `Options.address_header`, session ids kept out of the proxy's logs, backups.
+- The scroll position comes back when going back.
+- A click refused by the rate limit is not lost without a sign.
+- Tag v0.2.0.
+
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

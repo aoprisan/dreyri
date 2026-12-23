@@ -63,6 +63,34 @@ and `layer` for capability-bearing operations". A layer per app could hold `upda
 can't be generic, so each app would lose the typed `Msg`. So `start`, `update` and `tick` record
 effects, and the engine (or later `server.blood`, for effects that need I/O) carries them out.
 
+## Spike: can a database work off the server's thread?
+
+Yes, on Blood 0.0.19. The guestbook of the tutorial was kept in SQLite (`sql.sqlite`) in a copy of
+this repository:
+
+| One Linux machine, one worker | Median | Worst |
+|---|---|---|
+| Save a name, read 50 back, see them in the page (50 times) | 0.6 ms | 2.5 ms |
+| Click in another tab, worker idle (60 times) | 0.6 ms | 0.7 ms |
+| Click in another tab, worker busy with a 1.5 s job (60 times) | 0.6 ms | 0.8 ms |
+
+The names were there after `kill -9` and a restart. How it works:
+
+- `update` stays pure. It records `fx.ask(msg)`, and the engine hands the jobs out, as JSON.
+- The app forks a worker next to `serve`. It takes jobs from a channel, one at a time and in order.
+- The way back is `http.WorkerLane`. Blood's own `FromPool` only answers HTTP requests, but the service
+  can be replaced. Its layer is given a handle that wakes the server's loop, which then calls
+  `drain_into` on its own thread, and flushes the event streams right after. So sessions and the
+  `SseHub` never leave that thread. This leans on the order of that loop: check it at each upgrade.
+
+What it costs:
+
+- `sql.Db` is not `shareable`, so the worker opens the database itself, inside its `fork`.
+- With one worker, a slow job holds up every job behind it: a save behind the 1.5 s job took 1.5 s.
+- `sql.sqlite.Open` uses `synchronous = NORMAL`: losing power (not a crash) can lose the last saves.
+- A client can send any `Msg`, so also one meant as an answer. It only reaches that client's own
+  `update`, and never the worker: only `fx.ask` does.
+
 ## Known limits of 0.1
 
 - State is lost on restart, and the page reloads into a new session, at the same address.
