@@ -142,7 +142,7 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json>(mut s: Store<M>, call: Cal
             // Sessions opened before the first tick were stamped 0: their idle time starts now.
             if s.now_ms == 0 {
                 let all = s.sessions.values_view_mut()
-                for i in 0..all.len() { all[i].idle_since = now_ms }
+                for one in mut all { one.idle_since = now_ms }
             }
             s.now_ms = now_ms
             let idle_ms = s.limits.idle_ms
