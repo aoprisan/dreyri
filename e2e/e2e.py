@@ -218,12 +218,54 @@ def main():
             s.unroute("**/_dreyri/event")
             s.evaluate("for (let i = 0; i < 300; i++) document.getElementById('inc').click()")
             expect(s.locator("#count")).to_have_text("301", timeout=15000)
-            s.route("**/_dreyri/event", lambda r: r.abort())
-            s.click("#inc"); expect(s.locator("#dreyri[data-failed]")).to_be_visible()
+            print("ok  clicks that come too fast are sent again")
+
+            # The first try never arrives, the second gets a proxy's error, and the third does arrive but
+            # its answer is lost. The click counts once, and the one behind it waits for its turn.
+            tries = []
+            def rough(r):
+                tries.append(r.request.headers["x-dreyri-message"])
+                if len(tries) == 1: r.abort()
+                elif len(tries) == 2: r.fulfill(status=502)
+                elif len(tries) == 3: r.fetch(); r.abort()
+                else: r.continue_()
+            s.route("**/_dreyri/event", rough)
+            s.click("#inc"); s.click("#reset"); s.click("#inc"); s.click("#inc")
+            expect(s.locator("#count")).to_have_text("2", timeout=8000)
+            first = int(tries[0])
+            assert [int(n) - first for n in tries] == [0, 0, 0, 0, 1, 2, 3], tries
+            assert s.locator("[data-failed]").count() == 0
             s.unroute("**/_dreyri/event")
-            s.click("#inc"); expect(s.locator("#dreyri[data-failed]")).to_have_count(0)
-            expect(s.locator("#count")).to_have_text("302")
-            print("ok  clicks that come too fast are sent again, and a lost one shows")
+            print("ok  a message without an answer is sent again, and counts once")
+
+            # A proxy answers for a server that is away. The page stays, and carries on where it was.
+            q = browser.new_page()
+            q.on("pageerror", lambda e: errors.append(str(e)))
+            away = lambda r: r.fulfill(status=502, body="Bad Gateway")
+            q.route("**/_dreyri/stream*", away); q.route("**/_dreyri/event", away)
+            q.goto("http://localhost:8080"); q.evaluate("window.same = true")
+            q.click("#inc"); q.wait_for_timeout(3500)
+            assert q.evaluate("window.same") and q.locator("#dreyri[data-online]").count() == 0
+            q.unroute("**/_dreyri/stream*"); q.unroute("**/_dreyri/event")
+            expect(q.locator("#dreyri[data-online]")).to_be_visible()
+            expect(q.locator("#count")).to_have_text("1")
+            assert q.evaluate("window.same")
+            print("ok  the page outlives a proxy's error, and what was clicked meanwhile arrives")
+
+            # After half a minute without an answer the page gives up, and says so.
+            g = browser.new_page(); g.clock.install()
+            g.goto("http://localhost:8081"); expect(g.locator("#dreyri[data-online]")).to_be_visible()
+            g.route("**/_dreyri/event", lambda r: r.abort())
+            g.fill("input[name=text]", "in a tunnel"); g.press("input[name=text]", "Enter")
+            for _ in range(28): g.clock.run_for(1000); g.wait_for_timeout(20)
+            assert g.locator("[data-failed]").count() == 0
+            for _ in range(8): g.clock.run_for(1000); g.wait_for_timeout(20)
+            expect(g.locator("#dreyri[data-failed]")).to_be_visible()
+            expect(g.locator("input[name=text]")).to_have_value("in a tunnel")
+            g.unroute("**/_dreyri/event"); g.press("input[name=text]", "Enter")
+            expect(g.locator("li span")).to_have_text(["in a tunnel"])
+            expect(g.locator("[data-failed]")).to_have_count(0)
+            print("ok  a message that stays without an answer shows, and gives the form its text back")
 
             # Records every update, and can hide the next one from the client.
             spy = browser.new_page()
@@ -260,8 +302,8 @@ def main():
             print("ok  updates are small patches, and a missed one is made up for")
 
             box = t.locator("input[name=text]")
-            for fail in (lambda r: r.abort(), lambda r: r.fulfill(status=500)):
-                t.route("**/_dreyri/event", fail)
+            for status in (400, 413):
+                t.route("**/_dreyri/event", lambda r: r.fulfill(status=status))
                 add("not lost")
                 expect(box).to_have_value("not lost")
                 # What was typed since then wins over the text that failed.
@@ -277,7 +319,7 @@ def main():
             add("sent again")
             expect(t.locator("li span")).to_have_text(["milk", "bread", "sent again"])
             expect(box).to_have_value("")
-            print("ok  a message that fails gives the form its text back")
+            print("ok  a message that is refused gives the form its text back")
 
             t.context.set_offline(True); t.context.set_offline(False)
             servers["todo"].kill(); servers["todo"].wait()

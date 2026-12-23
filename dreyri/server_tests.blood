@@ -24,6 +24,20 @@ test "the page opens a session that messages can reach" {
     }
 }
 
+test "a repeat is answered like the first, and a number must be one" {
+    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server(Options {}) } {
+        let sid = sid_of(std.text.from_utf8_slice(http.call_exchange(http.TestReq.get("/")).body) ?? "")
+        for _ in 0..2 {
+            assert http.call_exchange(http.TestReq.post("/_dreyri/event").header("X-Dreyri-Session", sid).header("X-Dreyri-Message", "1").body_text(ADD)).status == 204
+        }
+        assert html_of(sid).contains(" 5<")
+        for bad in ["", "x", "-1", "1.5", "18446744073709551616", "1, 2"] {
+            assert http.call_exchange(http.TestReq.post("/_dreyri/event").header("X-Dreyri-Session", sid).header("X-Dreyri-Message", bad).body_text(ADD)).status == 400
+        }
+        assert html_of(sid).contains(" 5<")
+    }
+}
+
 test "pages answer with the status of their path" {
     provide { std.sys.Random.Fixed, SApp.Live(Store.new<Site>()), http.SseHub.None, Server(Options {}) } {
         let page = http.call_exchange(http.TestReq.get("/n/7?x=1"))

@@ -45,12 +45,12 @@ impl Live<TMsg> for T {
 @derive(App)
 pub struct TApp { model: T, msg: TMsg }
 
-priv fn send(sid: str, body: str) -> Answer needs { Runtime } { Runtime.run(.Event { sid: sid.clone(), body: body.clone() }) }
+priv fn send(sid: str, body: str, number: u64 = 0) -> Answer needs { Runtime } { Runtime.run(.Event { sid: sid.clone(), body: body.clone(), number }) }
 
 priv fn small() -> std.sync.Mutex<Option<Store<T>>> { Store.with_limits<T>(Limits { max_sessions: 2, idle_ms: 100 }) }
 
 /// `msg` posted by `sid`, as the browser would.
-priv fn say(sid: str, msg: TMsg) -> Answer needs { Runtime } { send(sid, std.json.encode(Wire { msg: std.json.encode<TMsg>(msg), fields: [] })) }
+priv fn say(sid: str, msg: TMsg, number: u64 = 0) -> Answer needs { Runtime } { send(sid, std.json.encode(Wire { msg: std.json.encode<TMsg>(msg), fields: [] }), number) }
 
 /// The HTML of `sid` if `a` holds an update for it, or `""`.
 priv fn html_for(a: Answer, sid: str) -> str needs { Runtime } {
@@ -287,6 +287,57 @@ test "a session that sends too fast is refused until the next tick, and others a
     }
 }
 
+test "a message that arrives twice counts once" {
+    provide { TApp.Live(Store.new<T>()) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
+        assert say("a", .Add(1), 1) is .Updates(_)
+        assert say("a", .Add(1), 1) == .Updates([])
+        assert say("a", .Add(1), 2) is .Updates(_)
+        // The first try of 1 took a detour, and comes after 2.
+        assert say("a", .Add(1), 1) == .Updates([])
+        assert html_of("a").contains(" 2<")
+        // What was refused was not carried out, so the same number may still be.
+        assert send("a", "{", 3) == .Malformed
+        assert send("a", "{", 3) == .Malformed
+        assert say("a", .Add(1), 3) is .Updates(_)
+        assert html_of("a").contains(" 3<")
+        // Each session counts for itself, and what has no number always counts.
+        assert say("b", .Add(1), 1) is .Updates(_)
+        assert say("a", .Add(1)) is .Updates(_)
+        // The highest number only silences the one who sent it.
+        assert say("a", .Add(1), 18446744073709551615) is .Updates(_)
+        assert say("a", .Add(1), 4) == .Updates([])
+        assert say("a", .Add(1), 18446744073709551615) == .Updates([])
+        assert html_of("a").contains(" 5<")
+        assert say("b", .Add(1), 2) is .Updates(_)
+        assert html_of("b").contains(" 2<")
+    }
+}
+
+test "visits and messages share their numbers, and a page that isn't there stays that way" {
+    provide { SApp.Live(Store.new<Site>()) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        assert Runtime.run(.Visit { sid: "a", url: "/nope", number: 1 }) == .NotFound
+        assert Runtime.run(.Visit { sid: "a", url: "/nope", number: 1 }) == .NotFound
+        assert Runtime.run(.Visit { sid: "a", url: "/n/8", number: 2 }) is .Updates(_)
+        assert Runtime.run(.Visit { sid: "a", url: "/n/9", number: 2 }) == .Updates([])
+        let .Latest(now) = Runtime.run(.Connect("a")) else { fail_test(); return }
+        assert now.title == .Some("page 8")
+    }
+}
+
+test "a repeat is told so, but counts for the rate limit" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_messages: 2 })) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = say("a", .Add(1), 1)
+        assert say("a", .Add(1), 1) == .Updates([])
+        assert say("a", .Add(1), 2) == .TooMany
+        let _ = Runtime.run(.Tick(1000))
+        assert say("a", .Add(1), 2) is .Updates(_)
+    }
+}
+
 /// A message body that is often nearly right, so the fuzzer gets past the first check.
 priv fn a_body(mut t: std.Tape) -> str {
     let parts: Vec<str> = [
@@ -308,9 +359,9 @@ test "no body traps the engine, whatever a client writes" (seed: u64, mut t: std
     let _ = run<Site, TMsg>(mut site, .Open { sid: "a", url: "/" })
     for _ in 0..8 {
         let body = a_body(mut t)
-        let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: body.clone() })
+        let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: body.clone(), number: t.pick(4) })
         let _ = run<T, TMsg>(mut s, .Done { job: Job { sid: "a", msg: "", otherwise: body.clone() }, answer: .Some(body.clone()) })
-        let _ = run<Site, TMsg>(mut site, .Visit { sid: "a", url: body.clone() })
+        let _ = run<Site, TMsg>(mut site, .Visit { sid: "a", url: body.clone(), number: t.pick(4) })
         let _ = run<Site, TMsg>(mut site, .Open { sid: body.clone(), url: body.clone(), addr: body.clone() })
     }
     assert run<T, TMsg>(mut s, .Connect("a")) is .Latest(_)

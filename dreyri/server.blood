@@ -59,7 +59,13 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
             ROUTE_EVENT | ROUTE_VISIT => {
                 let sid = req.header("X-Dreyri-Session") ?? ""
                 let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-                .Reply(http.Response.empty(match Runtime.run(if req.route_id == ROUTE_VISIT { .Visit { sid, url: body } } else { .Event { sid, body } }) {
+                let number: u64 = 0
+                if req.header("X-Dreyri-Message") is .Some(text) {
+                    number = std.text.parse_u64(text) catch {
+                        std.Malformed { .. } | std.Overflow { .. } => return .Reply(http.Response.status(400))
+                    }
+                }
+                .Reply(http.Response.empty(match Runtime.run(if req.route_id == ROUTE_VISIT { .Visit { sid, url: body, number } } else { .Event { sid, body, number } }) {
                     .Updates(all) => { publish(all); 204 }
                     .Gone => 410
                     .NotFound => 404

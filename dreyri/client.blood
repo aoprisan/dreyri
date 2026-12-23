@@ -70,25 +70,34 @@ pub const CLIENT_JS: str = r##"(() => {
     restore();
   }
 
-  // One request at a time, so messages arrive in the order they were made.
-  let queue = Promise.resolve();
+  // Posts once, and gives the status, or 0 when there was no answer in time.
+  async function ask(path, body, number) {
+    const headers = { "X-Dreyri-Session": sid };
+    if (number) headers["X-Dreyri-Message"] = number;
+    try { return (await fetch("/_dreyri/" + path, { method: "POST", headers, body, signal: AbortSignal.timeout(10000) })).status; }
+    catch { return 0; }
+  }
+  // The server is away (0, or an error of the proxy), or the message came too fast (429).
+  const later = (status) => !status || status === 429 || status >= 500;
+
+  // One request at a time, so messages arrive in the order they were made. One without an answer goes
+  // again: the server knows by its number whether it has had it.
+  let queue = Promise.resolve(), number = 0, down = 0;
   // `failed` gets the status when the message was not accepted, or 0 when there was no answer.
   function post(path, body, failed, done) {
-    let status = 0;
+    const mine = ++number;
     queue = queue.then(async () => {
-      let r;
-      // 429: too many in this second, and this one did nothing yet. It goes again, still in order.
-      for (let tries = 0; ; tries++) {
-        r = await fetch("/_dreyri/" + path, { method: "POST", headers: { "X-Dreyri-Session": sid }, body });
-        if (r.status !== 429 || tries === 5) break;
+      let status = await ask(path, body, mine);
+      while (later(status)) {
+        down ||= Date.now();
+        if (Date.now() - down > 30000) break; // As long as the server keeps a session without a stream.
         await new Promise((next) => setTimeout(next, 1000));
+        status = await ask(path, body, mine);
       }
-      status = r.status;
-      if (r.status === 410) location.reload();
-      else if (!r.ok) throw new Error("status " + r.status);
-      root.removeAttribute("data-failed");
-    }).catch((e) => {
-      console.error("dreyri: message not delivered", e);
+      if (!later(status)) down = 0;
+      if (status === 410) return location.reload();
+      if (status >= 200 && status < 300) return root.removeAttribute("data-failed");
+      console.error("dreyri: message not delivered, status", status);
       root.setAttribute("data-failed", ""); // For the app's CSS: see `Live.style`.
       if (failed) failed(status);
     }).finally(done);
@@ -192,9 +201,17 @@ pub const CLIENT_JS: str = r##"(() => {
     stream.onopen = () => root.setAttribute("data-online", "");
     stream.onerror = () => {
       root.removeAttribute("data-online");
-      // The browser retries a dropped stream itself. It gives up when the session is gone (410).
-      if (stream.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 1000);
+      // The browser retries a dropped stream itself. It gives up at any answer that isn't a stream.
+      if (stream.readyState === EventSource.CLOSED) setTimeout(resume, 1000);
     };
+  }
+  // Reloads when the session is gone, but not while a proxy answers for a server that is away: that
+  // would show the proxy's error page, for good. An empty message changes nothing, and tells which it is.
+  async function resume() {
+    const status = await ask("event", "");
+    if (status === 410) location.reload();
+    else if (later(status)) setTimeout(resume, 1000);
+    else connect();
   }
   connect();
 })();

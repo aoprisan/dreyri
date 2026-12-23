@@ -10,7 +10,8 @@ pub trait Live<Msg> {
     /// from user input.
     ///
     /// The page is in `#dreyri`. That element has the attribute `data-online` while the server can reach
-    /// the tab, and `data-failed` from a message that didn't arrive until the next one that does:
+    /// the tab. A message without an answer is sent again for half a minute. After that, or when it is
+    /// refused, the element has `data-failed`, until the next message that does arrive:
     /// `#dreyri[data-failed]::after{content:"That didn't work. Try again."}`
     fn style(_m: Self) -> str { "" }
     /// Applies one message. `input` holds the fields of a submitted form, and is empty otherwise.
@@ -48,9 +49,11 @@ pub enum Call {
     Open { sid: str, url: str, addr: str = "" }
     Connect { sid: str }
     Leave { sid: str }
-    Event { sid: str, body: str }
+    /// `number` counts the messages and visits of a session, from 1. One that is not above the last one
+    /// that was carried out is a repeat, and does nothing. 0 is never a repeat.
+    Event { sid: str, body: str, number: u64 = 0 }
     /// `url` is the path to go to.
-    Visit { sid: str, url: str }
+    Visit { sid: str, url: str, number: u64 = 0 }
     Tick { now_ms: u64 }
     /// Takes the jobs asked for since the last time.
     Jobs
@@ -105,6 +108,8 @@ priv struct Session<M> {
     addr: str
     /// Messages and visits since the last tick.
     sent: u64 = 0
+    /// The number of the last message or visit that was carried out.
+    last: u64 = 0
     /// Jobs without an answer yet.
     waiting: u64 = 0
     topics: Vec<str> = []
@@ -194,24 +199,28 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             all[i].idle_since = now
             .Unchanged
         }
-        .Event { sid, body } => {
+        .Event { sid, body, number } => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
             if !may_send<M>(mut s, i) { return .TooMany }
+            if had<M>(s, i, number) { return .Updates([]) }
             let wire = std.json.decode<Wire>(body) catch { std.json.Bad { .. } => return .Malformed }
             let msg = std.json.decode<Msg>(wire.msg) catch { std.json.Bad { .. } => return .Malformed }
             let input = Input { fields: wire.fields.clone() }
             let fx: Effects<Msg> = Effects {}
             let all = s.sessions.values_view_mut()
+            if number > 0 { all[i].last = number }
             Live.update(mut all[i].model, msg, input, mut fx)
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
-        .Visit { sid, url } => {
+        .Visit { sid, url, number } => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
             if !may_send<M>(mut s, i) { return .TooMany }
+            if had<M>(s, i, number) { return .Updates([]) }
             let .Some(at) = Url.parse(url) else { return .NotFound }
             let all = s.sessions.values_view_mut()
             let fx: Effects<Msg> = Effects {}
             if !Live.visit(mut all[i].model, at, mut fx) { return .NotFound }
+            if number > 0 { all[i].last = number }
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
         .Jobs => .Jobs(std.mem.replace(mut s.jobs, Vec.new()))
@@ -251,6 +260,10 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
         }
     }
 }
+
+/// Whether session `i` already carried out the message with this number. One that was refused changed
+/// nothing, so it is not recorded, and a repeat is refused the same way.
+priv fn had<M>(s: Store<M>, i: u64, number: u64) -> bool { number > 0 && number <= s.sessions.values_view()[i].last }
 
 /// Counts one more message of session `i`, unless it has sent its share since the last tick.
 priv fn may_send<M>(mut s: Store<M>, i: u64) -> bool {

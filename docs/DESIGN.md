@@ -5,7 +5,8 @@
 1. `GET` on any page creates a session (`Default` model, 128-bit random id), runs `start` and
    `visit(url)`, and returns the rendered page. `visit` answering `false` is a 404, and no session.
 2. `client.js` opens `GET /_dreyri/stream?sid=…`. The server answers with the latest render.
-3. A click posts `{"msg": "<JSON of Msg>", "fields": [...]}` to `/_dreyri/event`, with the id in a header.
+3. A click posts `{"msg": "<JSON of Msg>", "fields": [...]}` to `/_dreyri/event`, with the id and the
+   number of the message in headers.
 4. The engine decodes `Msg`, runs `update`, carries out its effects, then runs `view` for every session
    that was reached. What changed is sent to its session's stream as an SSE `render` event. The
    POST itself answers 204.
@@ -36,7 +37,10 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | The engine counts waiting jobs, per session and in all, and the queues have no bound | The limits are tested without threads, and there is one place where a job is refused |
 | `serve` without a worker is a lane that is closed | One path for all: a job that nobody will do fails |
 | `Work` gets and gives JSON | A Blood service can't be generic |
-| A message refused with 429 is sent again after a second, five times at most | It did nothing yet, so sending it twice is safe, and the queue keeps the order |
+| Messages and visits are numbered per session, and the engine carries out a number only when it is above the last one | A message whose answer was lost can go again without counting twice. A first try that turns up late, behind newer ones, does nothing either |
+| A refused message leaves its number free | It changed nothing, so a repeat is refused the same way: a visit to a missing page is still a 404 |
+| A message goes again every second after no answer in 10 s, a 429 or a 5xx, for half a minute | A session without a stream lives as long. The messages behind it wait, which keeps the order |
+| When the stream ends for good, an empty message asks why, and only a 410 reloads the page | `EventSource` doesn't tell the status. Reloading while a proxy answers 502 would leave the tab on the proxy's error page |
 | Scroll positions are kept per history entry, in the browser script | The browser puts them back before the page has come over the stream, so it only gets it right without a network in between |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
@@ -109,8 +113,10 @@ What it costs:
 - A topic keeps no history: a session only hears what is published after it subscribed.
 - 10,000 sessions at most. One client can use them all, unless `Options.address_header` names the
   header in which your proxy writes the client's address.
-- A message that the network loses is not sent again: it may have arrived. The text of a form comes back,
-  a click is lost, and `#dreyri` gets `data-failed`, which the app has to give a style.
+- After half a minute without an answer a message is given up. The text of a form comes back, a click is
+  lost, and `#dreyri` gets `data-failed`, which the app has to give a style. The message may have arrived
+  all the same, when only the answers were lost.
+- Messages that still wait are lost when the server restarts or the tab is closed or reloaded.
 - Cleartext HTTP on 127.0.0.1, with one connection per tab: it needs a proxy with HTTPS and HTTP/2, that
   keeps ids out of its logs (see [the guide](DEPLOY.md)).
 - Not for production: Blood itself is pre-alpha.

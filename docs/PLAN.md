@@ -65,5 +65,15 @@ The spike is done: a database can work on its own thread (see the design).
 - A click refused by the rate limit is not lost without a sign.
 - Tag v0.2.0. The tutorial's `package.blood` already names that tag, so merge to `main` and tag together.
 
+# v0.3: apps that people rely on
+
+## 10. Safe retries (done)
+- The browser numbers its messages and visits. The engine carries out each number once, so a message
+  without an answer can go again, in order.
+- `data-failed` only shows when the page gives up, after half a minute.
+- A proxy's error page never replaces the page while the server is away.
+- Done when: browser checks show that a click whose answer is lost counts once, and that a tab outlives
+  a proxy's 502.
+
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.
