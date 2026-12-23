@@ -23,7 +23,8 @@ check:
 
 # Lint findings in this repository only (dependencies are filtered out)
 lint:
-    @blood lint 2>&1 | grep -E '^(dreyri|counter|todo|examples)' || echo "lint: clean"
+    @out=$(blood lint 2>&1) || { printf '%s\n' "$out"; echo "lint: failed"; exit 1; }; \
+        printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|examples)' || echo "lint: clean"
 
 # Run an example: just run counter
 run app="counter":
