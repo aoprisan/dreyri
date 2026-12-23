@@ -27,7 +27,7 @@ impl dreyri.Live<Msg> for Todo {
     fn title(_m: Todo) -> str { "dreyri todo" }
     fn style(_m: Todo) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#1c1917;background:#fafaf9}form{display:flex;gap:.5rem}input[name=text]{flex:1;min-width:0}input,button{font:inherit;padding:.4rem .7rem}ul{list-style:none;padding:0}li{display:flex;gap:.6rem;align-items:center;padding:.4rem 0;border-bottom:1px solid #e7e5e4}li span{flex:1;overflow-wrap:anywhere}li.done span{text-decoration:line-through;color:#78716c}nav button[aria-pressed=true]{font-weight:700}" }
 
-    fn update(mut m: Todo, msg: Msg, input: dreyri.Input) {
+    fn update(mut m: Todo, msg: Msg, input: dreyri.Input, mut _fx: dreyri.Effects<Msg>) {
         match msg {
             .Add => {
                 let text = input.get("text").trim()
@@ -85,13 +85,14 @@ priv fn typed(text: str) -> dreyri.Input { dreyri.Input { fields: [dreyri.Field 
 
 test "add, toggle and remove" {
     let m: Todo = Default.default()
-    dreyri.Live.update(mut m, Msg.Add, typed("  milk "))
-    dreyri.Live.update(mut m, Msg.Add, typed("   "))
-    dreyri.Live.update(mut m, Msg.Add, typed("bread"))
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Add, typed("  milk "), mut fx)
+    dreyri.Live.update(mut m, Msg.Add, typed("   "), mut fx)
+    dreyri.Live.update(mut m, Msg.Add, typed("bread"), mut fx)
     assert m.items.len() == 2 && m.items[0].text == "milk"
-    dreyri.Live.update(mut m, Msg.Toggle(1), dreyri.Input {})
+    dreyri.Live.update(mut m, Msg.Toggle(1), dreyri.Input {}, mut fx)
     assert m.items[0].done && !m.items[1].done
-    dreyri.Live.update(mut m, Msg.Remove(1), dreyri.Input {})
-    dreyri.Live.update(mut m, Msg.Remove(99), dreyri.Input {})
+    dreyri.Live.update(mut m, Msg.Remove(1), dreyri.Input {}, mut fx)
+    dreyri.Live.update(mut m, Msg.Remove(99), dreyri.Input {}, mut fx)
     assert m.items.len() == 1 && m.items[0].id == 2
 }

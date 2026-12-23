@@ -48,8 +48,7 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
                 let sid = req.header("X-Dreyri-Session") ?? ""
                 let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
                 .Reply(http.Response.empty(match Runtime.run(.Event { sid: sid.clone(), body }) {
-                    .Patch(html) => { let _ = http.SseHub.publish(sid, frame(html)); 204 }
-                    .Unchanged => 204
+                    .Patches(all) => { publish(all); 204 }
                     .Gone => 410
                     _ => 400
                 }))
@@ -67,11 +66,13 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
 /// Ticks every session, and pushes the ones that changed.
 pub layer Push: http.Ticker needs { Runtime, http.SseHub } {
     fn on_tick(now_ms: u64) -> http.TickAction {
-        if Runtime.run(.Tick(now_ms)) is .Patches(all) {
-            for (sid, html) in all { let _ = http.SseHub.publish(sid, frame(html)) }
-        }
+        if Runtime.run(.Tick(now_ms)) is .Patches(all) { publish(all) }
         .Continue
     }
+}
+
+priv fn publish(all: Vec<(str, str)>) needs { http.SseHub } {
+    for (sid, html) in all { let _ = http.SseHub.publish(sid, frame(html)) }
 }
 
 priv fn frame(html: str) -> http.SseFrame { http.SseFrame { event: "render", data: html.clone() } }
@@ -83,9 +84,10 @@ priv fn new_sid() -> str needs { std.sys.Random } fails { std.os.Errno } {
     out.to_str() ?? ""
 }
 
-priv fn page() -> http.Response needs { Runtime, std.sys.Random } {
+priv fn page() -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
     let sid = new_sid() catch { std.os.Errno { .. } => return http.Response.status(503) }
-    let .Page { title, style, html } = Runtime.run(.Open(sid.clone())) else { return http.Response.status(503) }
+    let .Page { title, style, html, others } = Runtime.run(.Open(sid.clone())) else { return http.Response.status(503) }
+    publish(others)
     let b = http.HtmlBuf.new()
     b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     b.elem("title", [], title)
@@ -105,7 +107,7 @@ priv fn page() -> http.Response needs { Runtime, std.sys.Random } {
 
 /// Serves on `127.0.0.1:port` until the process is stopped.
 pub fn serve(port: u16) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, http.RouteConflict } {
-    provide { http.SseHub.Memory(http.SseHubConfig {}), Server, Push, http.WorkerLane.None, http.PipeLane.None } {
+    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server, Push, http.WorkerLane.None, http.PipeLane.None } {
         http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000) })?
     }
 }

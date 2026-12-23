@@ -1,0 +1,40 @@
+/// What `start`, `update` and `tick` can ask for beyond changing their own model. Blood's traits are
+/// pure, so an effect is a value that the engine carries out after the function returns.
+namespace dreyri
+
+/// Topics one session can hold. More are ignored.
+pub const MAX_TOPICS: u64 = 64
+/// Messages one call can publish, counting those published in answer to others. The rest are
+/// dropped, so an app that answers every message with another can't hang the server.
+pub const MAX_PUBLISHED: u64 = 100
+
+/// The effects asked for so far, carried out in order.
+pub struct Effects<Msg> { priv todo: Vec<Effect<Msg>> = [] }
+
+priv enum Effect<Msg> {
+    Subscribe { topic: str }
+    Unsubscribe { topic: str }
+    Publish { topic: str, msg: Msg }
+}
+
+/// An effect, and the index of the session that asked for it.
+priv struct Sent<Msg> { from: u64, effect: Effect<Msg> }
+
+pub fn Effects.new<Msg>() -> Effects<Msg> { Effects {} }
+
+/// From now on, messages published to `topic` reach this session's `update`.
+pub fn Effects.subscribe<Msg>(mut fx: Effects<Msg>, topic: str) { fx.todo.push(.Subscribe(topic.clone())) }
+
+/// Stops what `subscribe` started.
+pub fn Effects.unsubscribe<Msg>(mut fx: Effects<Msg>, topic: str) { fx.todo.push(.Unsubscribe(topic.clone())) }
+
+/// Sends `msg` to every session subscribed to `topic`, this one included. It arrives in `update`
+/// with an empty `Input`. A client can send the same `Msg` to its own session, so a published
+/// message proves nothing about who sent it.
+pub fn Effects.publish<Msg>(mut fx: Effects<Msg>, topic: str, move msg: Msg) { fx.todo.push(.Publish { topic: topic.clone(), msg }) }
+
+priv fn sent_by<Msg>(from: u64, move fx: Effects<Msg>) -> Vec<Sent<Msg>> {
+    let out: Vec<Sent<Msg>> = []
+    for effect in move fx.todo { out.push(Sent { from, effect: move effect }) }
+    out
+}

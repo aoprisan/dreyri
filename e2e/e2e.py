@@ -16,7 +16,7 @@ def start(name, port):
     p.kill(); sys.exit(f"{name} did not start")
 
 def main():
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -58,6 +58,27 @@ def main():
             t.locator("li button").nth(1).click()
             expect(t.locator("li span")).to_have_text(["milk", "bread"])
             print("ok  toggle, filter and remove keep the draft")
+
+            ann, bob = tab("http://localhost:8082"), tab("http://localhost:8082")
+            def join(page, name, room):
+                page.fill("input[name=name]", name); page.fill("input[name=room]", room); page.click("#join button")
+                expect(page.locator("h1")).to_have_text(room)
+            def say(page, text): page.fill("input[name=text]", text); page.press("input[name=text]", "Enter")
+            join(ann, "ann", "tea"); join(bob, "bob", "tea")
+            bob.fill("input[name=text]", "a draft")
+            say(ann, "hello <b>bob</b>")
+            expect(bob.locator("li").last).to_have_text("ann hello <b>bob</b>")
+            expect(bob.locator("input[name=text]")).to_have_value("a draft")
+            say(bob, "hi ann")
+            expect(ann.locator("li").last).to_have_text("bob hi ann")
+            bob.click("#leave")
+            expect(ann.locator("li").last).to_have_text("bob left")
+            join(bob, "bob", "coffee")
+            say(ann, "still there?")
+            expect(ann.locator("li").last).to_have_text("ann still there?")
+            say(bob, "quiet here")
+            expect(bob.locator("li")).to_have_text(["bob joined", "bob quiet here"])
+            print("ok  two tabs hear each other, until one leaves the room")
 
             box = t.locator("input[name=text]")
             for fail in (lambda r: r.abort(), lambda r: r.fulfill(status=500)):

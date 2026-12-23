@@ -24,7 +24,7 @@ check:
 # Lint findings in this repository only (dependencies are filtered out)
 lint:
     @out=$(blood lint 2>&1) || { printf '%s\n' "$out"; echo "lint: failed"; exit 1; }; \
-        printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|examples)' || echo "lint: clean"
+        printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|chat|examples)' || echo "lint: clean"
 
 # Run an example: just run counter
 run app="counter":
@@ -34,6 +34,7 @@ build:
     mkdir -p bin
     blood build counter.main -o bin/counter
     blood build todo.main -o bin/todo
+    blood build chat.main -o bin/chat
 
 # Browser checks (needs: pip install playwright && playwright install chromium)
 e2e: build

@@ -1,25 +1,38 @@
 namespace dreyri
 
 @derive(std.Json, Eq, Show, Copy)
-priv enum TMsg { Add { by: u64 }, Rename, Nothing }
+priv enum TMsg {
+    Add { by: u64 }
+    Rename
+    Nothing
+    Enter
+    Exit
+    Shout { by: u64 }
+    /// Answers itself, forever if nothing stops it.
+    Echo
+}
 
 @derive(Default)
 priv struct T { n: u64, name: str = "<b>" }
 
 impl Live<TMsg> for T {
     fn title(_m: T) -> str { "t" }
-    fn update(mut m: T, msg: TMsg, input: Input) {
+    fn update(mut m: T, msg: TMsg, input: Input, mut fx: Effects<TMsg>) {
         match msg {
             .Add(by) => m.n = m.n.saturating_add(by)
             .Rename => m.name = input.get("name")
             .Nothing => {}
+            .Enter => fx.subscribe("t")
+            .Exit => fx.unsubscribe("t")
+            .Shout(by) => fx.publish("t", .Add(by))
+            .Echo => { m.n = m.n.saturating_add(1); fx.publish("t", .Echo) }
         }
     }
     fn view(m: T, mut v: View<TMsg>) {
         v.leaf("p", [], "${m.name} ${m.n}")
         v.button([("id", "add")], "+", .Add(1))
     }
-    fn tick(mut m: T) -> bool { m.n += 10; true }
+    fn tick(mut m: T, mut _fx: Effects<TMsg>) -> bool { m.n += 10; true }
 }
 
 priv layer TApp: Runtime {
@@ -28,6 +41,15 @@ priv layer TApp: Runtime {
 }
 
 priv fn send(sid: str, body: str) -> Answer needs { Runtime } { Runtime.run(.Event { sid: sid.clone(), body: body.clone() }) }
+
+/// `msg` posted by `sid`, as the browser would.
+priv fn say(sid: str, msg: TMsg) -> Answer needs { Runtime } { send(sid, std.json.encode(Wire { msg: std.json.encode<TMsg>(msg), fields: [] })) }
+
+/// The HTML in `a` for `sid`, or `""`.
+priv fn html_for(a: Answer, sid: str) -> str {
+    if a is .Patches(all) { for p in all { if p.0 == sid { return p.1.clone() } } }
+    ""
+}
 
 priv const ADD: str = r#"{"msg":"{\"Add\":{\"by\":5}}","fields":[]}"#
 
@@ -44,7 +66,7 @@ test "a message changes one session only" {
     provide { TApp } {
         let _ = Runtime.run(.Open("a"))
         let _ = Runtime.run(.Open("b"))
-        let .Patch(html) = send("a", ADD) else { fail_test(); return }
+        let html = html_for(send("a", ADD), "a")
         assert html.contains("&lt;b&gt; 5")
         let .Patch(other) = Runtime.run(.Connect("b")) else { fail_test(); return }
         assert other.contains("&lt;b&gt; 0")
@@ -55,7 +77,7 @@ test "form fields reach update, and are escaped on the way out" {
     provide { TApp } {
         let _ = Runtime.run(.Open("a"))
         let body = std.json.encode(Wire { msg: std.json.encode<TMsg>(.Rename), fields: [Field { name: "name", value: "<script>" }] })
-        let .Patch(html) = send("a", body) else { fail_test(); return }
+        let html = html_for(send("a", body), "a")
         assert html.contains("&lt;script&gt; 0")
     }
 }
@@ -63,7 +85,7 @@ test "form fields reach update, and are escaped on the way out" {
 test "no patch when nothing changed" {
     provide { TApp } {
         let _ = Runtime.run(.Open("a"))
-        assert send("a", std.json.encode(Wire { msg: std.json.encode<TMsg>(.Nothing), fields: [] })) == .Unchanged
+        assert say("a", .Nothing) == .Patches([])
     }
 }
 
@@ -103,9 +125,83 @@ test "a session opened before the first tick gets its full idle time" {
         let _ = Runtime.run(.Tick(5000))
         assert Runtime.run(.Connect("a")) is .Patch(_)
         let _ = Runtime.run(.Tick(5099))
-        assert send("b", ADD) is .Patch(_)
+        assert send("b", ADD) is .Patches(_)
         let _ = Runtime.run(.Tick(5100))
         assert send("b", ADD) == .Gone
+    }
+}
+
+test "a published message reaches the sessions subscribed to its topic, and no others" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open("b"))
+        let _ = say("b", .Enter)
+        let sent = say("a", .Shout(7))
+        assert html_for(sent, "a") == "" && html_for(sent, "b").contains("&lt;b&gt; 7")
+        let _ = say("a", .Enter)
+        let both = say("a", .Shout(1))
+        assert html_for(both, "a").contains("&lt;b&gt; 1") && html_for(both, "b").contains("&lt;b&gt; 8")
+    }
+}
+
+test "a session never receives a topic it left" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open("b"))
+        let _ = say("b", .Enter)
+        let _ = say("b", .Enter)
+        let _ = say("b", .Exit)
+        assert say("a", .Shout(7)) == .Patches([])
+        let .Patch(html) = Runtime.run(.Connect("b")) else { fail_test(); return }
+        assert html.contains("&lt;b&gt; 0")
+    }
+}
+
+test "messages that answer each other forever are cut off" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        let _ = say("a", .Enter)
+        let sent = html_for(say("a", .Echo), "a")
+        assert sent.contains("&lt;b&gt; ${MAX_PUBLISHED + 1}")
+    }
+}
+
+/// Joins on `start` and counts what it hears; the first tick of each session is announced.
+@derive(Default, Copy)
+priv struct Joiner { heard: u64, ticked: bool }
+
+impl Live<TMsg> for Joiner {
+    fn title(_m: Joiner) -> str { "j" }
+    fn start(mut _m: Joiner, mut fx: Effects<TMsg>) {
+        fx.subscribe("j")
+        fx.publish("j", .Add(1))
+    }
+    fn update(mut m: Joiner, msg: TMsg, _input: Input, mut _fx: Effects<TMsg>) {
+        if msg is .Add(by) { m.heard = m.heard.saturating_add(by) }
+    }
+    fn view(m: Joiner, mut v: View<TMsg>) { v.leaf("p", [], "heard ${m.heard}") }
+    fn tick(mut m: Joiner, mut fx: Effects<TMsg>) -> bool {
+        if !m.ticked { fx.publish("j", .Add(100)) }
+        m.ticked = true
+        false
+    }
+}
+
+priv layer JApp: Runtime {
+    let store: std.sync.Mutex<Store<Joiner>> = Store.new<Joiner>()
+    fn run(call: Call) -> Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Joiner, TMsg>(mut s, call) }) }
+}
+
+test "start and tick can publish too" {
+    provide { JApp } {
+        let .Page { html, others, .. } = Runtime.run(.Open("a")) else { fail_test(); return }
+        assert html == "<p>heard 1</p>" && others.len() == 0
+        let .Page { others: second, .. } = Runtime.run(.Open("b")) else { fail_test(); return }
+        assert second.len() == 1 && second[0].0 == "a" && second[0].1 == "<p>heard 2</p>"
+        let _ = Runtime.run(.Connect("a"))
+        let ticked = Runtime.run(.Tick(1000))
+        assert html_for(ticked, "a") == "<p>heard 102</p>" && html_for(ticked, "b") == "<p>heard 101</p>"
+        assert Runtime.run(.Tick(2000)) == .Patches([])
     }
 }
 

@@ -1,0 +1,111 @@
+/// Several people on one page: each room is a topic, and each line is a published message.
+namespace chat
+
+pub struct Line { who: str, text: str }
+
+/// `room` is empty until the person has joined one.
+@derive(Default)
+pub struct Chat { name: str, room: str, lines: Vec<Line> }
+
+@derive(std.Json)
+pub enum Msg {
+    Join
+    Say
+    Leave
+    /// Published to a room, and received by everyone in it.
+    Heard { who: str, text: str }
+}
+
+const MAX_LINES: u64 = 200
+const MAX_NAME: u64 = 40
+const MAX_TEXT: u64 = 500
+
+/// `text` without the space around it, or `""` when it is longer than `max` bytes.
+priv fn short(text: str, max: u64) -> str {
+    let s = text.trim()
+    if s.len() > max { "" } else { s }
+}
+
+priv fn topic(room: str) -> str { "room:$room" }
+
+impl dreyri.Live<Msg> for Chat {
+    fn title(_m: Chat) -> str { "dreyri chat" }
+    fn style(_m: Chat) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#1c1917;background:#fafaf9}form{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}input{flex:1;min-width:8rem}input,button{font:inherit;padding:.4rem .7rem}ul{list-style:none;padding:0}li{padding:.3rem 0;overflow-wrap:anywhere}" }
+
+    fn update(mut m: Chat, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Join => {
+                let name = short(input.get("name"), MAX_NAME)
+                let room = short(input.get("room"), MAX_NAME)
+                if m.room != "" || name == "" || room == "" { return }
+                fx.subscribe(topic(room))
+                fx.publish(topic(room), Msg.Heard { who: name.clone(), text: "joined" })
+                m.name = name
+                m.room = room
+            }
+            .Say => {
+                let text = short(input.get("text"), MAX_TEXT)
+                if m.room == "" || text == "" { return }
+                fx.publish(topic(m.room), Msg.Heard { who: m.name.clone(), text })
+            }
+            .Leave => {
+                if m.room == "" { return }
+                fx.unsubscribe(topic(m.room))
+                fx.publish(topic(m.room), Msg.Heard { who: m.name.clone(), text: "left" })
+                m.room = ""
+                m.lines = []
+            }
+            .Heard { who, text } => {
+                if m.lines.len() >= MAX_LINES { m.lines = m.lines.slice(1, m.lines.len()) }
+                m.lines.push(Line { who: who.clone(), text: text.clone() })
+            }
+        }
+    }
+
+    fn view(m: Chat, mut v: dreyri.View<Msg>) {
+        if m.room == "" {
+            v.leaf("h1", [], "Chat")
+            v.form([("id", "join")], Msg.Join, { mut v =>
+                v.void("input", [("name", "name"), ("placeholder", "Your name"), ("aria-label", "Your name"), ("maxlength", "40"), ("value", m.name.clone()), ("required", "")])
+                v.void("input", [("name", "room"), ("placeholder", "Room"), ("aria-label", "Room"), ("maxlength", "40"), ("value", "lobby"), ("required", "")])
+                v.leaf("button", [], "Join")
+            })
+            return
+        }
+        v.leaf("h1", [], m.room)
+        v.el("ul", [("id", "lines"), ("aria-live", "polite")], { mut v =>
+            for line in m.lines {
+                v.el("li", [], { mut v =>
+                    v.leaf("b", [], line.who)
+                    v.text(" ${line.text}")
+                })
+            }
+        })
+        v.form([("id", "say")], Msg.Say, { mut v =>
+            v.void("input", [("name", "text"), ("placeholder", "Message"), ("aria-label", "Message"), ("maxlength", "500"), ("required", ""), ("autocomplete", "off")])
+            v.leaf("button", [], "Send")
+        })
+        v.button([("id", "leave")], "Leave", Msg.Leave)
+    }
+}
+
+priv layer App: dreyri.Runtime {
+    let store: std.sync.Mutex<dreyri.Store<Chat>> = dreyri.Store.new<Chat>()
+    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Chat, Msg>(mut s, call) }) }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App } {
+        std.sys.Stdio.eprintln("http://localhost:8082")
+        dreyri.serve(8082)?
+    }
+}
+
+test "nobody speaks before joining, and old lines are dropped" {
+    let m: Chat = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    dreyri.Live.update(mut m, Msg.Join, dreyri.Input { fields: [dreyri.Field { name: "name", value: "  " }] }, mut fx)
+    assert m.room == ""
+    for i in 0..MAX_LINES + 5 { dreyri.Live.update(mut m, Msg.Heard { who: "ann", text: "$i" }, dreyri.Input {}, mut fx) }
+    assert m.lines.len() == MAX_LINES && m.lines[0].text == "5"
+}

@@ -6,7 +6,7 @@ Do the phases in order. Each ends with `just gate` passing, docs updated, and on
 Typed messages, forms, tick push, reconnect, session cap and expiry, escaping. 10 Blood tests and 5
 browser checks. Examples: counter, todo.
 
-## 1. Effects and shared state
+## 1. Effects and shared state (done)
 The feature that makes a demo worth showing: several people on one page.
 - First, a spike: can `Live.update` declare `needs { .. }` in 0.0.19 and still go through `Runtime`?
   Write down the answer in DESIGN.md.

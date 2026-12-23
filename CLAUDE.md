@@ -25,10 +25,11 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 | File | Holds |
 |---|---|
 | `dreyri/live.blood` | `Live` trait, `Runtime` service, sessions, `run` (the engine: no I/O) |
+| `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish), as data |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics) |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
 ## Rules
@@ -51,5 +52,9 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 - A layer's `let` step can't call a function with default parameters (`layer_step`).
 - `Map.with_value_mut` keeps its captures borrowed. Use `values_view_mut()[i]`.
 - `one.model.update(..)` is ambiguous with `std.hash.Hasher`. Write `Live.update(mut one.model, ..)`.
+- Trait methods can't declare `needs`: traits are pure. Return effects as data (`Effects`).
+- A `mut` argument must be a place: bind `let all = m.values_view_mut()` before `mut all[i]`. Calling a
+  method that takes a closure on `all[i].field` fails too (`block_expand`): pass the field to a function.
+- `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
 
 Add to this list when you hit a new one.

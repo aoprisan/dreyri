@@ -10,10 +10,12 @@ pub trait Live<Msg> {
     fn style(_m: Self) -> str { "" }
     /// Applies one message. `input` holds the fields of a submitted form, and is empty otherwise.
     /// Any client can send any `Msg` value, so check it as you would check a request body.
-    fn update(mut m: Self, msg: Msg, input: Input)
+    fn update(mut m: Self, msg: Msg, input: Input, mut fx: Effects<Msg>)
     fn view(m: Self, mut v: View<Msg>)
+    /// Runs once, before the first render. The place to subscribe to topics.
+    fn start(mut _m: Self, mut _fx: Effects<Msg>) {}
     /// Runs about once a second. Return `true` to render again: this is server push.
-    fn tick(mut _m: Self) -> bool { false }
+    fn tick(mut _m: Self, mut _fx: Effects<Msg>) -> bool { false }
 }
 
 /// One named form field.
@@ -45,11 +47,11 @@ pub enum Call {
 
 @derive(Eq, Show)
 pub enum Answer {
-    /// First render of a new session.
-    Page { title: str, style: str, html: str }
-    /// New HTML for the session that called.
+    /// First render of a new session, and new HTML for the others that `start` reached.
+    Page { title: str, style: str, html: str, others: Vec<(str, str)> }
+    /// The latest HTML of the session that connected.
     Patch(str)
-    /// New HTML for each `(sid, html)`, after a tick.
+    /// New HTML as `(sid, html)`, for every session that the call changed.
     Patches(Vec<(str, str)>)
     Unchanged
     /// The session is unknown or expired: the browser should reload.
@@ -75,6 +77,7 @@ pub struct Limits {
 
 priv struct Session<M> {
     model: M
+    topics: Vec<str> = []
     html: str
     streams: u64 = 0
     idle_since: u64
@@ -105,15 +108,19 @@ priv fn render<M: Live<Msg>, Msg>(m: M) -> str {
 
 /// Runs one step. An app's `Runtime` layer forwards to this while it holds the store's lock: the
 /// lock can't be taken in here, because Blood 0.0.19 refuses it in a generic function.
-pub fn run<M: Live<Msg> + std.Default, Msg: std.Json>(mut s: Store<M>, call: Call) -> Answer {
+pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
         .Open(sid) => {
             if s.sessions.len() >= s.limits.max_sessions { return .Full }
             let model: M = std.Default.default()
-            let html = render<M, Msg>(model)
-            let page = Answer.Page { title: model.title(), style: model.style(), html: html.clone() }
-            s.sessions.insert(sid.clone(), Session { model, html, idle_since: s.now_ms })
-            page
+            let fx: Effects<Msg> = Effects {}
+            Live.start(mut model, mut fx)
+            let i = s.sessions.len()
+            s.sessions.insert(sid.clone(), Session { model, html: "", idle_since: s.now_ms })
+            let others = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
+            others.retain { p => p.0 != sid }
+            let one = s.sessions.values_view()[i]
+            .Page { title: one.model.title(), style: one.model.style(), html: one.html.clone(), others }
         }
         .Connect(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
@@ -134,9 +141,10 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json>(mut s: Store<M>, call: Cal
             let wire = std.json.decode<Wire>(body) catch { std.json.Bad { .. } => return .Malformed }
             let msg = std.json.decode<Msg>(wire.msg) catch { std.json.Bad { .. } => return .Malformed }
             let input = Input { fields: wire.fields.clone() }
+            let fx: Effects<Msg> = Effects {}
             let all = s.sessions.values_view_mut()
-            Live.update(mut all[i].model, msg, input)
-            refresh<M, Msg>(mut all[i])
+            Live.update(mut all[i].model, msg, input, mut fx)
+            .Patches(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
         .Tick(now_ms) => {
             // Sessions opened before the first tick were stamped 0: their idle time starts now.
@@ -147,22 +155,62 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json>(mut s: Store<M>, call: Cal
             s.now_ms = now_ms
             let idle_ms = s.limits.idle_ms
             s.sessions.retain { _, one => one.streams > 0 || now_ms - one.idle_since < idle_ms }
-            let out: Vec<(str, str)> = []
-            for i in 0..s.sessions.len() {
-                let sid = s.sessions.keys_view()[i].clone()
-                let all = s.sessions.values_view_mut()
-                if all[i].streams == 0 || !Live.tick(mut all[i].model) { continue }
-                if refresh<M, Msg>(mut all[i]) is .Patch(html) { out.push((sid, html.clone())) }
+            let sent: Vec<Sent<Msg>> = []
+            let changed: Vec<u64> = []
+            let all = s.sessions.values_view_mut()
+            for i in 0..all.len() {
+                if all[i].streams == 0 { continue }
+                let fx: Effects<Msg> = Effects {}
+                if Live.tick(mut all[i].model, mut fx) { changed.push(i) }
+                for one in move sent_by<Msg>(i, move fx) { sent.push(move one) }
             }
-            .Patches(out)
+            .Patches(settle<M, Msg>(mut s, move sent, move changed))
         }
     }
 }
 
-/// Renders again, and answers `Patch` only when the HTML changed.
-priv fn refresh<M: Live<Msg>, Msg>(mut one: Session<M>) -> Answer {
-    let html = render<M, Msg>(one.model)
-    if html == one.html { return .Unchanged }
-    one.html = html.clone()
-    .Patch(html)
+/// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.
+/// Answers the new HTML of those whose HTML is different.
+priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<(str, str)> {
+    let dirty = Vec.filled<bool>(s.sessions.len(), false)
+    for i in changed { dirty[i] = true }
+    let published: u64 = 0
+    while sent.len() > 0 {
+        let next: Vec<Sent<Msg>> = []
+        for one in sent {
+            let all = s.sessions.values_view_mut()
+            match one.effect {
+                .Subscribe(topic) => join(mut all[one.from].topics, topic)
+                .Unsubscribe(topic) => leave(mut all[one.from].topics, topic)
+                .Publish { topic, msg } => {
+                    published += 1
+                    if published > MAX_PUBLISHED { continue }
+                    for i in 0..all.len() {
+                        if !all[i].topics.contains(topic) { continue }
+                        let fx: Effects<Msg> = Effects {}
+                        Live.update(mut all[i].model, msg.clone(), Input {}, mut fx)
+                        dirty[i] = true
+                        for more in move sent_by<Msg>(i, move fx) { next.push(move more) }
+                    }
+                }
+            }
+        }
+        sent = move next
+    }
+    let out: Vec<(str, str)> = []
+    for i in 0..dirty.len() {
+        if !dirty[i] { continue }
+        let html = render<M, Msg>(s.sessions.values_view()[i].model)
+        if html == s.sessions.values_view()[i].html { continue }
+        let all = s.sessions.values_view_mut()
+        all[i].html = html.clone()
+        out.push((s.sessions.keys_view()[i].clone(), html))
+    }
+    out
 }
+
+priv fn join(mut topics: Vec<str>, topic: str) {
+    if !topics.contains(topic) && topics.len() < MAX_TOPICS { topics.push(topic.clone()) }
+}
+
+priv fn leave(mut topics: Vec<str>, topic: str) { topics.retain { t => t != topic } }
