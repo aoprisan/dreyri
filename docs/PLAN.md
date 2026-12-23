@@ -82,5 +82,16 @@ The spike is done: a database can work on its own thread (see the design).
 - Passwords, card numbers and one-time codes are never stored.
 - Done when: a browser check restarts the servers and finds the text.
 
+## 12. Sessions that outlive a restart
+The spike is done: it works for a clean stop, and tabs don't even reload (see the design).
+- An app opts in, and its model then derives `std.Json`. Apps that don't, compile and behave as now.
+- On SIGTERM: stop serving, settle the jobs, then write the sessions to a file only its owner can read.
+  Watch for the signal before the worker starts, also in the app of the tutorial.
+- On start: read the file and delete it first. A session this version can't read is dropped, and its
+  tab reloads, as after a crash.
+- The guide says which changes to a model are safe, and that a renamed field loses its value.
+- Done when: a browser check restarts an app with a worker, and the tab keeps its page, a click made
+  meanwhile counts once, and no page waits forever. Another kills it, and finds no old state.
+
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

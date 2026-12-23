@@ -105,6 +105,48 @@ What it costs:
   never the worker: only `fx.ask` does. So an answer that leads to a `publish` should carry nothing:
   `Saved` in `examples/guestbook` publishes the name that the model was saving.
 
+## Spike: can sessions outlive a restart?
+
+Yes, on Blood 0.0.19, when the server is stopped and not killed. In a copy of this repository the models
+got `@derive(std.Json)`. On SIGTERM the server finished what it was doing and wrote every session to a file,
+and the next one read it back:
+
+- Open tabs did not reload. They kept their page, their place in a chat room and what was half typed.
+- Two clicks made while the server was down arrived afterwards, and counted once each.
+- Stopping took about a second: the signal is looked at in the tick.
+
+| One Linux machine | Time | Size |
+|---|---|---|
+| Save 10,000 sessions with 20 rows each | 36 ms | 12 MB |
+| Read them back and render them | 62 ms | |
+| Save one model of 1,000 rows | 0.14 ms | 57 KB |
+
+This is without writing the file. What a new version of an app makes of an old model:
+
+| Change | Result |
+|---|---|
+| Field added with a default (`extra: u64 = 7`), or an `Option` | Read, with the default or `None` |
+| Field added without one, a `Vec` too | Refused |
+| Field removed, or a variant added to an enum | Read |
+| Field renamed or its type changed | Refused |
+| Field renamed, and the new one has a default | Read, but **the old value is gone without a sign** |
+| Variant removed from an enum | Refused if the session is on it |
+
+Refused is fine: the session is dropped, and its tab reloads and gets its text back, as it does now.
+
+What went wrong, so what a real version has to do:
+
+- **A crash brings back the past.** After `kill -9` the file of the last clean stop was read again, and a
+  count went from 8 to 5. The file has to be deleted once it is read. After a crash tabs then reload.
+- **An app with a worker was not saved at all.** Its thread started before the server watched for the
+  signal, so the signal ended the process. Watching has to begin before the `fork`.
+- **A job in flight leaves the page waiting for good.** Its answer has nowhere to go. Saving has to wait
+  for the lane, or give each such session its `otherwise`.
+- **The file is as secret as the sessions in it**, and `Fs.write_atomic` makes it readable by everyone
+  (0644). It needs 0600.
+- Save after the server has stopped serving, not when the signal comes: requests still arrive in between.
+- Every model needs `std.Json`, so asking it of all apps would break those that exist.
+
 ## Known limits
 
 - State is lost on restart, and the page reloads into a new session, at the same address.
