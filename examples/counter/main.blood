@@ -23,7 +23,7 @@ impl dreyri.Live<Msg> for Counter {
         v.leaf("h1", [("id", "count")], "${m.count}")
         v.button([("id", "dec")], "−", .Dec)
         v.button([("id", "inc")], "+", .Inc)
-        v.button([("id", "reset")], "Reset", .Reset)
+        v.button([("id", "reset"), ("data-dreyri-once", "")], "Reset", .Reset)
         v.leaf("p", [("id", "clock")], "This tab has been open for ${m.seconds} s")
     }
 

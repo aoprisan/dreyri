@@ -29,11 +29,39 @@ pub fn View.text<Msg>(mut v: View<Msg>, s: str) { v.buf.text(s) }
 /// A void element, such as `input` or `br`.
 pub fn View.void<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)]) { v.buf.void_elem(tag, attrs) }
 
-/// A button that sends `msg` when pressed.
+/// A button that sends `msg` when pressed. Every press counts, in order. Add `("data-dreyri-once", "")`
+/// to disable it until the server has answered.
 pub fn View.button<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], label: str, msg: Msg) {
     let all = with_message(attrs, "data-dreyri-click", std.json.encode<Msg>(msg))
     all.push(("type", "button"))
     v.buf.elem("button", all, label)
+}
+
+/// A text input that sends `msg` as the user types, with the input as its one field (see `Input.get`).
+/// It waits for a short pause first, so a word is one message. Give it a `name`.
+pub fn View.input<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], msg: Msg) {
+    v.buf.void_elem("input", with_message(attrs, "data-dreyri-input", std.json.encode<Msg>(msg)))
+}
+
+/// The parts of a labelled input. `error` is empty when the value is fine.
+pub struct Labelled { pub name: str, pub label: str, pub value: str = "", pub error: str = "" }
+
+/// A labelled input for a form: `v.field([], name: "mail", label: "E-mail", error: m.problem)`. With an
+/// `error`, it is marked invalid, and the text stands next to it and is read out. A form is cleared
+/// when it is sent, so keep what was typed in the model, and pass it as `value` with the error.
+pub fn View.field<Msg>(mut v: View<Msg>, attrs: [(str, str)], f: Labelled) {
+    let all: Vec<(str, str)> = Vec.with_capacity(attrs.len() + 5)
+    for a in attrs { all.push(a.clone()) }
+    all.push(("id", f.name.clone()))
+    all.push(("name", f.name.clone()))
+    all.push(("value", f.value.clone()))
+    if f.error != "" {
+        all.push(("aria-invalid", "true"))
+        all.push(("aria-describedby", "${f.name}-error"))
+    }
+    v.buf.elem("label", [("for", f.name.clone())], f.label)
+    v.buf.void_elem("input", all)
+    if f.error != "" { v.buf.elem("p", [("id", "${f.name}-error"), ("role", "alert"), ("class", "error")], f.error) }
 }
 
 /// A link to another page of this app. It goes there without a reload: see `Live.visit`. Write a
@@ -55,6 +83,7 @@ pub fn View.checkbox<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], check
 }
 
 /// A form that sends `msg` with its named fields (see `Input.get`) when submitted.
+/// Its buttons are disabled until the server has answered.
 pub fn View.form<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], msg: Msg, body: (mut View<Msg>) -> ()) {
     let all = with_message(attrs, "data-dreyri-submit", std.json.encode<Msg>(msg))
     v.buf.open("form", all)

@@ -9,7 +9,8 @@ pub enum Page {
     Search { words: str }
 }
 
-pub struct Notes { notes: Vec<Note>, next_id: u64, page: Page }
+/// `draft` and `problem` are the title that was refused, and why.
+pub struct Notes { notes: Vec<Note>, next_id: u64, page: Page, draft: str = "", problem: str = "" }
 
 impl Default for Notes {
     fn default() -> Notes {
@@ -28,6 +29,8 @@ impl Default for Notes {
 pub enum Msg {
     Add
     Remove { id: u64 }
+    /// Sent while the search words are typed.
+    Find
 }
 
 const MAX_NOTES: u64 = 200
@@ -37,6 +40,16 @@ const MAX_TEXT: u64 = 5000
 priv fn find(notes: Vec<Note>, id: u64) -> Option<view Note> from { notes } {
     for i in 0..notes.len() { if notes[i].id == id { return notes.get_view(i) } }
     .None
+}
+
+/// Why a note can't be added, or `""`.
+priv fn refusal(notes: Vec<Note>, title: str, text: str) -> str {
+    if title == "" { return "Give the note a title" }
+    if title.len() > MAX_TITLE { return "This title is too long" }
+    if text.len() > MAX_TEXT { return "The text is too long" }
+    if notes.len() >= MAX_NOTES { return "There is no room for more notes" }
+    for n in notes { if n.title == title { return "There is already a note called $title" } }
+    ""
 }
 
 priv fn listed(notes: Vec<Note>, words: str, mut v: dreyri.View<Msg>) {
@@ -56,7 +69,7 @@ impl dreyri.Live<Msg> for Notes {
             .Search(words) => "Search: $words"
         }
     }
-    fn style(_m: Notes) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#1c1917;background:#fafaf9}form{display:grid;gap:.5rem;margin:1rem 0}input,textarea,button{font:inherit;padding:.4rem .7rem}button{justify-self:start}nav{display:flex;gap:1rem;align-items:center}p{white-space:pre-wrap;overflow-wrap:anywhere}" }
+    fn style(_m: Notes) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#1c1917;background:#fafaf9}form{display:grid;gap:.5rem;margin:1rem 0}input,textarea,button{font:inherit;padding:.4rem .7rem}button{justify-self:start}nav{display:flex;gap:1rem;align-items:center}.error{color:#b91c1c;margin:0}p{white-space:pre-wrap;overflow-wrap:anywhere}" }
 
     fn visit(mut m: Notes, url: dreyri.Url, mut _fx: dreyri.Effects<Msg>) -> bool {
         if url.at("/") is .Some(_) { m.page = .List; return true }
@@ -75,11 +88,14 @@ impl dreyri.Live<Msg> for Notes {
             .Add => {
                 let title = input.get("title").trim()
                 let text = input.get("text").trim()
-                if title == "" || title.len() > MAX_TITLE || text.len() > MAX_TEXT || m.notes.len() >= MAX_NOTES { return }
+                m.problem = refusal(m.notes, title, text)
+                m.draft = if m.problem == "" { "" } else { title.clone() }
+                if m.problem != "" { return }
                 m.notes.push(Note { id: m.next_id, title, text })
                 m.next_id += 1
             }
             .Remove(id) => m.notes.retain { n => n.id != id }
+            .Find => m.page = .Search(input.get("q"))
         }
     }
 
@@ -93,7 +109,7 @@ impl dreyri.Live<Msg> for Notes {
                 v.leaf("h1", [], "Notes")
                 listed(m.notes, "", mut v)
                 v.form([("id", "add")], .Add, { mut v =>
-                    v.void("input", [("name", "title"), ("placeholder", "Title"), ("aria-label", "Title"), ("maxlength", "100"), ("required", "")])
+                    v.field([("maxlength", "100"), ("required", "")], name: "title", label: "Title", value: m.draft.clone(), error: m.problem.clone())
                     v.leaf("textarea", [("name", "text"), ("placeholder", "Text"), ("aria-label", "Text"), ("maxlength", "5000")], "")
                     v.leaf("button", [], "Add")
                 })
@@ -106,6 +122,7 @@ impl dreyri.Live<Msg> for Notes {
             }
             .Search(words) => {
                 v.leaf("h1", [], "Search: $words")
+                v.input([("name", "q"), ("type", "search"), ("aria-label", "Search"), ("value", words.clone())], .Find)
                 listed(m.notes, words, mut v)
             }
         }
@@ -120,6 +137,17 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
         std.sys.Stdio.eprintln("http://localhost:8083")
         dreyri.serve(8083)?
     }
+}
+
+test "a title is used once" {
+    let m: Notes = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    for title in ["Elm", "Elm 2"] {
+        dreyri.Live.update(mut m, Msg.Add, dreyri.Input { fields: [dreyri.Field { name: "title", value: title.clone() }] }, mut fx)
+        assert (m.problem == "") == (title == "Elm 2")
+        assert m.draft == if title == "Elm" { "Elm" } else { "" }
+    }
+    assert m.notes.len() == 3
 }
 
 test "only pages of notes that exist can be visited" {

@@ -1,0 +1,13 @@
+namespace dreyri
+
+test "a field ties its label and its error to the input" {
+    let v: View<TMsg> = View.new()
+    v.field([("type", "email")], name: "mail", label: "E-mail", value: "a\"b", error: "Needs an <@>")
+    assert v.finish() == "<label for=\"mail\">E-mail</label><input type=\"email\" id=\"mail\" name=\"mail\" value=\"a&quot;b\" aria-invalid=\"true\" aria-describedby=\"mail-error\"><p id=\"mail-error\" role=\"alert\" class=\"error\">Needs an &lt;@&gt;</p>"
+}
+
+test "a field without an error is not marked" {
+    let v: View<TMsg> = View.new()
+    v.field([], name: "mail", label: "E-mail")
+    assert v.finish() == "<label for=\"mail\">E-mail</label><input id=\"mail\" name=\"mail\" value=\"\">"
+}

@@ -40,7 +40,10 @@ def main():
             print("ok  the server pushes without a click")
 
             t = tab("http://localhost:8081")
-            def add(text): t.fill("input[name=text]", text); t.press("input[name=text]", "Enter")
+            def add(text):
+                t.fill("input[name=text]", text)
+                expect(t.locator("form button")).to_be_enabled()
+                t.press("input[name=text]", "Enter")
             add("milk"); add("<img src=x onerror=alert(1)>"); add("bread")
             expect(t.locator("li")).to_have_count(3)
             expect(t.locator("li img")).to_have_count(0)
@@ -63,7 +66,10 @@ def main():
             def join(page, name, room):
                 page.fill("input[name=name]", name); page.fill("input[name=room]", room); page.click("#join button")
                 expect(page.locator("h1")).to_have_text(room)
-            def say(page, text): page.fill("input[name=text]", text); page.press("input[name=text]", "Enter")
+            def say(page, text):
+                page.fill("input[name=text]", text)
+                expect(page.locator("#say button")).to_be_enabled()
+                page.press("input[name=text]", "Enter")
             join(ann, "ann", "tea"); join(bob, "bob", "tea")
             bob.fill("input[name=text]", "a draft")
             say(ann, "hello <b>bob</b>")
@@ -108,6 +114,43 @@ def main():
             assert browser.new_page().goto("http://localhost:8083/notes/99").status == 404
             print("ok  links, back and forward change the page without a reload")
 
+            f = tab("http://localhost:8083")
+            f.fill("#title", "Elm"); f.press("#title", "Enter")
+            expect(f.locator("#title-error")).to_have_text("There is already a note called Elm")
+            expect(f.locator("#title")).to_have_value("Elm")
+            expect(f.locator("#title")).to_have_attribute("aria-invalid", "true")
+            f.fill("#title", "Elm 2"); f.press("#title", "Enter")
+            expect(f.locator("#title-error")).to_have_count(0)
+            expect(f.locator("#title")).to_have_value("")
+            print("ok  a refused field keeps its text and says why")
+
+            sent = []
+            f.on("request", lambda r: sent.append(r.post_data) if r.url.endswith("/event") else None)
+            f.click("text=About blood")
+            expect(f.locator("li")).to_have_count(1)
+            f.fill("input[name=q]", "")
+            expect(f.locator("li")).to_have_count(3)
+            sent.clear()
+            f.locator("input[name=q]").press_sequentially("Elm 2", delay=20)
+            expect(f.locator("li")).to_have_text(["Elm 2"])
+            expect(f.locator("input[name=q]")).to_be_focused()
+            assert len(sent) == 1, sent
+            print("ok  typing sends one message per pause")
+
+            held = []
+            c = tab("http://localhost:8080")
+            c.route("**/_dreyri/event", lambda r: held.append(r))
+            c.focus("#reset"); c.click("#reset")
+            expect(c.locator("#reset")).to_be_disabled()
+            before = c.locator("#clock").inner_text()
+            expect(c.locator("#clock")).not_to_have_text(before, timeout=4000)
+            expect(c.locator("#reset")).to_be_disabled()  # Still, after a render.
+            expect(c.locator("#inc")).to_be_enabled()
+            held.pop().continue_()
+            expect(c.locator("#reset")).to_be_enabled()
+            expect(c.locator("#reset")).to_be_focused()
+            print("ok  a button waits for its answer")
+
             # Records every update, and can hide the next one from the client.
             spy = browser.new_page()
             spy.on("pageerror", lambda e: errors.append(str(e)))
@@ -125,7 +168,7 @@ def main():
             expect(spy.locator("#dreyri[data-online]")).to_be_visible()
             for i in range(30):
                 spy.fill("input[name=text]", f"👋 item {i}"); spy.press("input[name=text]", "Enter")
-            expect(spy.locator("li")).to_have_count(30)
+                expect(spy.locator("li")).to_have_count(i + 1)
             spy.locator("li input").nth(20).check()
             expect(spy.locator("li.done span")).to_have_text("👋 item 20")
             last = spy.evaluate("updates.at(-1)")

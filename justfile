@@ -18,6 +18,10 @@ skill:
 test *ARGS:
     blood test {{ARGS}}
 
+# Search for a message body or path that traps the engine: just fuzz 60s
+fuzz for="60s":
+    blood test 'dreyri.no body traps the engine, whatever a client writes' --fuzz {{for}}
+
 check:
     blood check --all-errors
 

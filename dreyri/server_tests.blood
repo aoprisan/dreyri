@@ -9,7 +9,7 @@ priv fn sid_of(html: str) -> str {
 }
 
 test "the page opens a session that messages can reach" {
-    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server } {
+    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server(Options {}) } {
         let page = http.call_exchange(http.TestReq.get("/"))
         assert page.status == 200
         assert page.header("Cache-Control") == .Some("no-store")
@@ -25,7 +25,7 @@ test "the page opens a session that messages can reach" {
 }
 
 test "pages answer with the status of their path" {
-    provide { std.sys.Random.Fixed, SApp.Live(Store.new<Site>()), http.SseHub.None, Server } {
+    provide { std.sys.Random.Fixed, SApp.Live(Store.new<Site>()), http.SseHub.None, Server(Options {}) } {
         let page = http.call_exchange(http.TestReq.get("/n/7?x=1"))
         assert page.status == 200
         let html = std.text.from_utf8_slice(page.body) ?? ""
@@ -39,8 +39,17 @@ test "pages answer with the status of their path" {
     }
 }
 
+test "the address is the last one in the header that the proxy writes" {
+    let limits = Limits { max_sessions_per_address: 1 }
+    provide { std.sys.Random.Fixed, TApp.Live(Store.with_limits<T>(limits)), http.SseHub.None, Server(Options { address_header: "X-Forwarded-For" }) } {
+        assert http.call_exchange(http.TestReq.get("/").header("X-Forwarded-For", "1.1.1.1, 10.0.0.1")).status == 200
+        assert http.call_exchange(http.TestReq.get("/").header("X-Forwarded-For", "2.2.2.2,10.0.0.1")).status == 429
+        assert http.call_exchange(http.TestReq.get("/").header("X-Forwarded-For", "10.0.0.2")).status == 200
+    }
+}
+
 test "a message without a known session is refused" {
-    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server } {
+    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server(Options {}) } {
         assert http.call_exchange(http.TestReq.post("/_dreyri/event").body_text(ADD)).status == 410
         assert http.call_exchange(http.TestReq.get("/_dreyri/stream?sid=nobody")).status == 410
         assert http.call_exchange(http.TestReq.get("/_dreyri/event")).status == 405

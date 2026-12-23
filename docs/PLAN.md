@@ -30,7 +30,7 @@ The feature that makes a demo worth showing: several people on one page.
 - `@derive(dreyri.App)` that writes the `Runtime` layer. See how `pkg/http/app/derive_api.blood` does it.
 - If user packages can't define derivers cleanly, provide `just new NAME` from a template instead.
 
-## 5. Hardening
+## 5. Hardening (done)
 - Limits on sessions per address and messages per second per session.
 - Input events with debounce, field errors, and disabled buttons while a message is in flight.
 - Fuzz `run` with `blood test --fuzz` on message bodies: it never traps.

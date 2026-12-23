@@ -28,6 +28,10 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | The diff is ours, not `pkg/diff` | `pkg/diff` exports C symbols, so every app would have to grant it FFI |
 | An app matches paths in `visit`, with `Url.at` | A page is part of the model, as in Elm. A route table would need a second way to say what a page is |
 | `visit` also runs for the first page | One place decides which pages exist, for links, the back button and direct visits |
+| The client's address comes from a header, and is off by default | Blood's HTTP server doesn't tell it, and behind a proxy it would be the proxy's. Trusting a header that no proxy writes would let a client pick its own address |
+| The rate limit counts messages between two ticks | The engine has no clock, and the tick is already there. At worst a client sends twice the limit across a tick |
+| A form's buttons are disabled while its message is in flight, other buttons only with `data-dreyri-once` | Sending a form twice is a mistake. Pressing + twice is not, and those messages arrive in order |
+| Typing is sent after a pause of 200 ms, or before the next message | One message per word, and `update` never sees a click before the text typed ahead of it |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
 | `Runtime` is one operation on plain data | Services can't be generic in Blood, so types are erased at this line |
@@ -66,7 +70,9 @@ effects, and the engine (or later `server.blood`, for effects that need I/O) car
 - `update` can't reach services such as a database: that needs a new kind of effect. It runs on the
   server's only thread, so publishing to a topic renders every subscriber before the next request.
 - A topic keeps no history: a session only hears what is published after it subscribed.
-- 10,000 sessions at most. There is no per-client limit yet, so one client can use them all.
+- 10,000 sessions at most. One client can use them all, unless `Options.address_header` names the
+  header in which your proxy writes the client's address.
+- A message refused for being too fast is dropped. The text of a form comes back, a click is lost.
 - Cleartext HTTP on 127.0.0.1. Put a TLS proxy in front. The id also appears in the stream's URL,
   so keep that path's query out of proxy logs.
 - Not for production: Blood itself is pre-alpha.

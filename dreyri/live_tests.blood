@@ -253,4 +253,71 @@ test "pages that don't exist are refused, and leave the session where it was" {
     }
 }
 
+test "one address can only open so many sessions" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_sessions_per_address: 2 })) } {
+        assert Runtime.run(.Open { sid: "a", url: "/", addr: "10.0.0.1" }) is .Page { .. }
+        assert Runtime.run(.Open { sid: "b", url: "/", addr: "10.0.0.1" }) is .Page { .. }
+        assert Runtime.run(.Open { sid: "c", url: "/", addr: "10.0.0.1" }) == .TooMany
+        assert Runtime.run(.Open { sid: "d", url: "/", addr: "10.0.0.2" }) is .Page { .. }
+        // Without an address there is nothing to count by.
+        for sid in ["e", "f", "g"] { assert Runtime.run(.Open { sid: sid.clone(), url: "/" }) is .Page { .. } }
+    }
+}
+
+test "a session that sends too fast is refused until the next tick, and others are not" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_messages: 3 })) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
+        assert say("a", .Add(1)) is .Updates(_)
+        assert send("a", "{") == .Malformed
+        assert Runtime.run(.Visit { sid: "a", url: "/" }) is .Updates(_)
+        assert say("a", .Add(1)) == .TooMany
+        assert Runtime.run(.Visit { sid: "a", url: "/" }) == .TooMany
+        assert html_of("a").contains("&lt;b&gt; 1")
+        assert say("b", .Add(1)) is .Updates(_)
+        let _ = Runtime.run(.Tick(1000))
+        assert say("a", .Add(1)) is .Updates(_)
+    }
+}
+
+/// A message body that is often nearly right, so the fuzzer gets past the first check.
+priv fn a_body(mut t: std.Tape) -> str {
+    let parts: Vec<str> = [
+        "{", "}", "[", "]", ":", ",", "\"", "\\", "\\\"", "\\u0000", "\\ud800", "null", "true", "-1", "1e999", "18446744073709551616", "\n", "👋", "é"
+        "\"msg\"", "\"fields\"", "\"name\"", "\"value\"", "\"by\"", "\"Add\"", "Add", "Rename", "Echo", "Shout"
+        "{\"msg\":\"{\\\"Add\\\":{\\\"by\\\":", "}}\",\"fields\":[]}", "{\"msg\":\"\\\"Rename\\\"\",\"fields\":[{\"name\":\"name\",\"value\":\""
+        "\"}]}", "{\"msg\":\"\\\"Echo\\\"\",\"fields\":[]}", "/", "/n/", "%", "%2", "?", "&", "="
+    ]
+    let out = ""
+    for _ in 0..t.pick(12) { out.push(parts[t.pick(parts.len())]) }
+    out
+}
+
+test "no body traps the engine, whatever a client writes" (seed: u64, mut t: std.Tape) {
+    // `run` itself, because the fuzzer's VM has no locks.
+    let s = Store<T> { sessions: Map.new(), limits: Limits {} }
+    let _ = run<T, TMsg>(mut s, .Open { sid: "a", url: "/" })
+    let site = Store<Site> { sessions: Map.new(), limits: Limits {} }
+    let _ = run<Site, TMsg>(mut site, .Open { sid: "a", url: "/" })
+    for _ in 0..8 {
+        let body = a_body(mut t)
+        let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: body.clone() })
+        let _ = run<Site, TMsg>(mut site, .Visit { sid: "a", url: body.clone() })
+        let _ = run<Site, TMsg>(mut site, .Open { sid: body.clone(), url: body.clone(), addr: body.clone() })
+    }
+    assert run<T, TMsg>(mut s, .Connect("a")) is .Latest(_)
+    assert run<Site, TMsg>(mut site, .Connect("a")) is .Latest(_)
+}
+
+test "deep nesting is refused, not followed" {
+    let deep = ""
+    for _ in 0..60_000 { deep.push("[") }
+    provide { TApp.Live(small()) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        assert send("a", deep) == .Malformed
+        assert send("a", "{\"msg\":\"\",\"fields\":$deep") == .Malformed
+        assert send("a", "{\"msg\":\"$deep\",\"fields\":[]}") == .Malformed
+    }
+}
+
 priv fn fail_test() { assert false }

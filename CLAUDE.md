@@ -18,7 +18,8 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 
 ## Commands
 
-`just test` is the inner loop. `just gate` must pass before every commit.
+`just test` is the inner loop. `just fuzz 60s` looks for bodies that trap the engine: run it when you
+change what `run` does with input. `just gate` must pass before every commit.
 
 ## Layout
 
@@ -33,7 +34,7 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 | `dreyri/bench.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type) |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
 ## Rules
@@ -63,6 +64,7 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 - A `mut` argument must be a place: bind `let all = m.values_view_mut()` before `mut all[i]`. Calling a
   method that takes a closure on `all[i].field` fails too (`block_expand`): pass the field to a function.
 - `[str]` constants don't check (`view_escapes`). Return a `Vec<str>` from a function.
+- `http.Form.parse` and `Mutex` don't run on the VM, so a test that uses them can't be fuzzed.
 - `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
 
 Add to this list when you hit a new one.

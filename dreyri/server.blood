@@ -10,13 +10,21 @@ priv const ROUTE_HOME: u32 = 6
 
 priv const CSP: str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
+pub struct Options {
+    /// The request header in which your proxy puts the client's address, such as `X-Forwarded-For`.
+    /// The last address in it counts: a client can write the ones before. Blood's HTTP server doesn't
+    /// tell the address itself, so when this is empty `Limits.max_sessions_per_address` does nothing.
+    /// Set it only behind a proxy that writes the header, or clients can write their own.
+    pub address_header: str = ""
+}
+
 /// Which session each live stream belongs to, by `ConnId.raw()`.
 priv struct Streams { by_conn: Map<u64, str> }
 
 priv fn streams_new() -> std.sync.Mutex<Streams> { std.sync.Mutex.new(Streams { by_conn: Map.new() }) }
 
 /// Serves the app in `Runtime` at `/` and every path below it, except `/_dreyri/`.
-pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
+pub layer Server(options: view Options): http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
     let streams: std.sync.Mutex<Streams> = streams_new()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -31,7 +39,7 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
         match req.route_id {
-            ROUTE_HOME | ROUTE_PAGE => .Reply(page(req))
+            ROUTE_HOME | ROUTE_PAGE => .Reply(page(req, address(req, options)))
             ROUTE_CLIENT => .Reply(http.Response.text(200, CLIENT_JS.clone())
                 .with_content_type("text/javascript; charset=utf-8")
                 .with_header("Cache-Control", "no-cache")
@@ -55,6 +63,7 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
                     .Updates(all) => { publish(all); 204 }
                     .Gone => 410
                     .NotFound => 404
+                    .TooMany => 429
                     _ => 400
                 }))
             }
@@ -89,14 +98,22 @@ priv fn new_sid() -> str needs { std.sys.Random } fails { std.os.Errno } {
     out.to_str() ?? ""
 }
 
-priv fn page(req: http.Request) -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
+/// The last address in the header that `options` names, or `""`.
+priv fn address(req: http.Request, options: Options) -> str {
+    if options.address_header == "" { return "" }
+    let all = (req.header(options.address_header) ?? "").split(",")
+    all[all.len() - 1].trim()
+}
+
+priv fn page(req: http.Request, addr: str) -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
     let sid = new_sid() catch { std.os.Errno { .. } => return http.Response.status(503) }
     let url = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(404)
     if url.starts_with("/_dreyri/") { return http.Response.status(404) }
     let query = std.text.from_utf8_slice(req.query()) ?? ""
     if query != "" { url.push("?$query") }
-    let opened = Runtime.run(.Open { sid: sid.clone(), url })
+    let opened = Runtime.run(.Open { sid: sid.clone(), url, addr: addr.clone() })
     if opened is .NotFound { return http.Response.status(404) }
+    if opened is .TooMany { return http.Response.status(429) }
     let .Page { title, style, html, others } = opened else { return http.Response.status(503) }
     publish(others)
     let b = http.HtmlBuf.new()
@@ -117,8 +134,8 @@ priv fn page(req: http.Request) -> http.Response needs { Runtime, http.SseHub, s
 }
 
 /// Serves on `127.0.0.1:port` until the process is stopped.
-pub fn serve(port: u16) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, http.RouteConflict } {
-    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server, Push, http.WorkerLane.None, http.PipeLane.None } {
+pub fn serve(port: u16, options: Options = Options {}) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, http.RouteConflict } {
+    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push, http.WorkerLane.None, http.PipeLane.None } {
         http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000) })?
     }
 }

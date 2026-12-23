@@ -40,8 +40,8 @@ priv struct Wire { msg: str, fields: Vec<Field> }
 
 /// One step asked of the engine by the HTTP server.
 pub enum Call {
-    /// `url` is a path, with its query if it has one.
-    Open { sid: str, url: str }
+    /// `url` is a path, with its query if it has one. `addr` is who asks, or `""` when unknown.
+    Open { sid: str, url: str, addr: str = "" }
     Connect { sid: str }
     Leave { sid: str }
     Event { sid: str, body: str }
@@ -67,6 +67,8 @@ pub enum Answer {
     Malformed
     /// `Limits.max_sessions` is reached.
     Full
+    /// This address has too many sessions, or this session sends too fast.
+    TooMany
 }
 
 /// The app as the HTTP server sees it. `@derive(dreyri.App)` writes the layer.
@@ -77,12 +79,19 @@ pub service Runtime {
 @derive(Copy)
 pub struct Limits {
     pub max_sessions: u64 = 10_000
+    /// Open sessions of one address. It needs `Options.address_header`: see there.
+    pub max_sessions_per_address: u64 = 100
+    /// Messages and visits of one session between two ticks, so in about a second.
+    pub max_messages: u64 = 100
     /// How long a session with no open stream is kept, so a dropped connection can resume.
     pub idle_ms: u64 = 30_000
 }
 
 priv struct Session<M> {
     model: M
+    addr: str
+    /// Messages and visits since the last tick.
+    sent: u64 = 0
     topics: Vec<str> = []
     title: str
     html: str
@@ -133,15 +142,20 @@ pub fn step<M: Live<Msg> + std.Default + std.Portable + std.Storable, Msg: std.J
 
 priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
-        .Open { sid, url } => {
+        .Open { sid, url, addr } => {
             if s.sessions.len() >= s.limits.max_sessions { return .Full }
+            if addr != "" {
+                let open: u64 = 0
+                for one in s.sessions.values_view() { if one.addr == addr { open += 1 } }
+                if open >= s.limits.max_sessions_per_address { return .TooMany }
+            }
             let model: M = std.Default.default()
             let .Some(at) = Url.parse(url) else { return .NotFound }
             let fx: Effects<Msg> = Effects {}
             Live.start(mut model, mut fx)
             if !Live.visit(mut model, at, mut fx) { return .NotFound }
-            let i = s.sessions.len()
-            s.sessions.insert(sid.clone(), Session { model, title: "", html: "", idle_since: s.now_ms })
+            s.sessions.insert(sid.clone(), Session { model, addr: addr.clone(), title: "", html: "", idle_since: s.now_ms })
+            let i = s.sessions.index_of_opt(sid) ?? return .Full
             let others = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
             others.retain { u => u.sid != sid }
             let one = s.sessions.values_view()[i]
@@ -163,6 +177,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
         }
         .Event { sid, body } => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
+            if !may_send<M>(mut s, i) { return .TooMany }
             let wire = std.json.decode<Wire>(body) catch { std.json.Bad { .. } => return .Malformed }
             let msg = std.json.decode<Msg>(wire.msg) catch { std.json.Bad { .. } => return .Malformed }
             let input = Input { fields: wire.fields.clone() }
@@ -173,6 +188,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
         }
         .Visit { sid, url } => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
+            if !may_send<M>(mut s, i) { return .TooMany }
             let .Some(at) = Url.parse(url) else { return .NotFound }
             let all = s.sessions.values_view_mut()
             let fx: Effects<Msg> = Effects {}
@@ -192,6 +208,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             let changed: Vec<u64> = []
             let all = s.sessions.values_view_mut()
             for i in 0..all.len() {
+                all[i].sent = 0
                 if all[i].streams == 0 { continue }
                 let fx: Effects<Msg> = Effects {}
                 if Live.tick(mut all[i].model, mut fx) { changed.push(i) }
@@ -200,6 +217,15 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             .Updates(settle<M, Msg>(mut s, move sent, move changed))
         }
     }
+}
+
+/// Counts one more message of session `i`, unless it has sent its share since the last tick.
+priv fn may_send<M>(mut s: Store<M>, i: u64) -> bool {
+    let most = s.limits.max_messages
+    let all = s.sessions.values_view_mut()
+    if all[i].sent >= most { return false }
+    all[i].sent += 1
+    true
 }
 
 /// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.

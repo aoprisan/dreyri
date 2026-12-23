@@ -6,6 +6,19 @@ pub const CLIENT_JS: str = r##"(() => {
   const root = document.getElementById("dreyri");
   const sid = root.dataset.sid;
 
+  // Buttons that wait for an answer, and whether the page itself wants them disabled.
+  const busy = new Map();
+  // Disables `buttons` until the function it returns is called.
+  function hold(buttons) {
+    buttons = buttons.filter((b) => !busy.has(b));
+    const focused = document.activeElement;
+    for (const b of buttons) { busy.set(b, b.disabled); b.disabled = true; }
+    return () => {
+      for (const b of buttons) { b.disabled = busy.get(b); busy.delete(b); }
+      if (buttons.includes(focused) && document.activeElement === document.body) focused.focus();
+    };
+  }
+
   // Changes `from` into `to` in place, so focus, scroll and what is being typed survive.
   // Elements with an id are matched by id, the rest by position.
   function morph(from, to) {
@@ -13,6 +26,7 @@ pub const CLIENT_JS: str = r##"(() => {
     if (from.nodeType !== 1) { if (from.data !== to.data) from.data = to.data; return; }
     for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
     for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
+    if (busy.has(from)) { busy.set(from, from.disabled); from.disabled = true; }
     if (from.nodeName === "INPUT" && from.type === "checkbox") from.checked = to.hasAttribute("checked");
     children(from, to);
   }
@@ -57,22 +71,46 @@ pub const CLIENT_JS: str = r##"(() => {
 
   // One request at a time, so messages arrive in the order they were made.
   let queue = Promise.resolve();
-  // `failed` runs when the message was not accepted.
-  function post(path, body, failed) {
+  // `failed` gets the status when the message was not accepted, or 0 when there was no answer.
+  function post(path, body, failed, done) {
+    let status = 0;
     queue = queue.then(async () => {
       const r = await fetch("/_dreyri/" + path, { method: "POST", headers: { "X-Dreyri-Session": sid }, body });
+      status = r.status;
       if (r.status === 410) location.reload();
       else if (!r.ok) throw new Error("status " + r.status);
     }).catch((e) => {
       console.error("dreyri: message not delivered", e);
-      if (failed) failed();
-    });
+      if (failed) failed(status);
+    }).finally(done);
   }
 
-  const send = (msg, fields, failed) => post("event", JSON.stringify({ msg, fields }), failed);
+  function send(msg, fields, failed, done) {
+    flush();
+    post("event", JSON.stringify({ msg, fields }), failed, done);
+  }
 
-  // Tells the server which page the address bar shows. A reload shows its answer when it has none.
-  const visit = () => post("visit", location.pathname + location.search, () => location.reload());
+  // Inputs that send as the user types wait for a pause of 200 ms, or for the next message.
+  const typing = new Map();
+  function flush() {
+    for (const [el, timer] of [...typing]) {
+      clearTimeout(timer);
+      typing.delete(el);
+      send(el.dataset.dreyriInput, [{ name: el.name, value: el.value }]);
+    }
+  }
+  document.addEventListener("input", (e) => {
+    const el = e.target.closest("[data-dreyri-input]");
+    if (!el) return;
+    clearTimeout(typing.get(el));
+    typing.set(el, setTimeout(flush, 200));
+  });
+
+  // Tells the server which page the address bar shows. When there is none, a reload shows the 404.
+  function visit() {
+    flush();
+    post("visit", location.pathname + location.search, (status) => { if (status === 404) location.reload(); });
+  }
   addEventListener("popstate", visit);
 
   document.addEventListener("click", (e) => {
@@ -85,7 +123,9 @@ pub const CLIENT_JS: str = r##"(() => {
       return;
     }
     const el = e.target.closest("[data-dreyri-click]");
-    if (el) { e.preventDefault(); send(el.dataset.dreyriClick, []); }
+    if (!el) return;
+    e.preventDefault();
+    send(el.dataset.dreyriClick, [], null, "dreyriOnce" in el.dataset ? hold([el]) : null);
   });
   document.addEventListener("change", (e) => {
     const el = e.target.closest("[data-dreyri-change]");
@@ -101,7 +141,7 @@ pub const CLIENT_JS: str = r##"(() => {
       .map((i) => [i, i.value]);
     send(el.dataset.dreyriSubmit, fields, () => {
       for (const [i, value] of typed) if (i.value === i.defaultValue) i.value = value;
-    });
+    }, hold([...el.elements].filter((i) => i.type === "submit")));
     el.reset();
   });
 

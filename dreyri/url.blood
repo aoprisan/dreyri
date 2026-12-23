@@ -15,7 +15,9 @@ pub fn Url.parse(text: str) -> Option<Url> {
     let cut = text.find("?") ?? text.len()
     let query: Vec<Field> = []
     if cut < text.len() {
-        for (name, value) in http.Form.parse(text[cut + 1..text.len()]) { query.push(Field { name: name.clone(), value: value.clone() }) }
+        // Not `http.Form.parse`: the fuzzer's VM can't run it.
+        let rest = text[cut + 1..text.len()].clone()
+        for pair in rest.split("&") { query.push(form_field(pair)) }
     }
     .Some(Url { path: text[0..cut].clone(), query })
 }
@@ -70,6 +72,14 @@ priv fn percent_decoded(text: str) -> str {
         }
     }
     out.to_str() ?? ""
+}
+
+/// `name=value` as forms write it, with `+` for a space.
+priv fn form_field(pair: str) -> Field {
+    let plain = pair.replace("+", " ")
+    let at = plain.find("=") ?? plain.len()
+    let value = if at < plain.len() { percent_decoded(plain[at + 1..plain.len()]) } else { "" }
+    Field { name: percent_decoded(plain[0..at]), value }
 }
 
 priv fn hex(c: u8) -> Option<u8> {
