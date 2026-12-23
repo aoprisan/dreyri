@@ -67,8 +67,57 @@ pub const CLIENT_JS: str = r##"(() => {
     const t = document.createElement("template");
     t.innerHTML = html;
     children(root, t.content);
+    fill();
     restore();
   }
+
+  // A reload into a new session keeps what was typed and not sent, in the tab's own storage: which page
+  // it was on, which field, and the text. Never a password, a card number or a code.
+  const DRAFTS = "dreyri-drafts", here = () => location.pathname + location.search;
+  const edited = new WeakSet();
+  let drafts = [], leaving = false;
+  try { drafts = JSON.parse(sessionStorage.getItem(DRAFTS)) || []; sessionStorage.removeItem(DRAFTS); } catch {}
+  // The text fields, each under a key that is the same after the reload.
+  function texts() {
+    const all = new Map();
+    for (const i of root.querySelectorAll("input, textarea")) {
+      if (/^(hidden|password|file|checkbox|radio|submit|button)$/.test(i.type) || /password|cc-|one-time/.test(i.autocomplete)) continue;
+      let key = i.id || (i.form?.id ?? "") + " " + i.name;
+      while (all.has(key)) key += "+";
+      all.set(key, i);
+    }
+    return all;
+  }
+  // Puts drafts back into fields still untouched. One whose field isn't there yet waits for it.
+  function fill(first) {
+    if (!drafts.length) return;
+    const all = texts();
+    drafts = drafts.filter((d) => {
+      const i = d.at === here() && all.get(d.key);
+      if (!i) return true;
+      if (edited.has(i) || i.value !== i.defaultValue) return false;
+      if (first && d.focus) i.focus({ preventScroll: true });
+      i.value = d.value;
+      i.dispatchEvent(new Event("input", { bubbles: true })); // For fields that send as the user types.
+      return false;
+    });
+  }
+  // The session is gone. Forms still on their way get their text back, to be kept with the rest.
+  const unsent = new Set();
+  function startOver() {
+    if (leaving) return;
+    leaving = true;
+    for (const failed of unsent) failed(410);
+    location.reload();
+  }
+  // As late as possible, because the user may be typing.
+  addEventListener("pagehide", () => {
+    if (!leaving) return;
+    for (const [key, i] of texts()) {
+      if (i.value !== i.defaultValue || (edited.has(i) && i.value)) drafts.push({ at: here(), key, value: i.value, focus: i === document.activeElement });
+    }
+    try { if (drafts.length) sessionStorage.setItem(DRAFTS, JSON.stringify(drafts)); } catch {}
+  });
 
   // Posts once, and gives the status, or 0 when there was no answer in time.
   async function ask(path, body, number) {
@@ -86,6 +135,7 @@ pub const CLIENT_JS: str = r##"(() => {
   // `failed` gets the status when the message was not accepted, or 0 when there was no answer.
   function post(path, body, failed, done) {
     const mine = ++number;
+    if (failed) unsent.add(failed);
     queue = queue.then(async () => {
       let status = await ask(path, body, mine);
       while (later(status)) {
@@ -95,12 +145,12 @@ pub const CLIENT_JS: str = r##"(() => {
         status = await ask(path, body, mine);
       }
       if (!later(status)) down = 0;
-      if (status === 410) return location.reload();
+      if (status === 410) return startOver();
       if (status >= 200 && status < 300) return root.removeAttribute("data-failed");
       console.error("dreyri: message not delivered, status", status);
       root.setAttribute("data-failed", ""); // For the app's CSS: see `Live.style`.
       if (failed) failed(status);
-    }).finally(done);
+    }).finally(() => { unsent.delete(failed); if (done) done(); });
   }
 
   function send(msg, fields, failed, done) {
@@ -118,6 +168,7 @@ pub const CLIENT_JS: str = r##"(() => {
     }
   }
   document.addEventListener("input", (e) => {
+    edited.add(e.target);
     const el = e.target.closest("[data-dreyri-input]");
     if (!el) return;
     clearTimeout(typing.get(el));
@@ -209,10 +260,11 @@ pub const CLIENT_JS: str = r##"(() => {
   // would show the proxy's error page, for good. An empty message changes nothing, and tells which it is.
   async function resume() {
     const status = await ask("event", "");
-    if (status === 410) location.reload();
+    if (status === 410) startOver();
     else if (later(status)) setTimeout(resume, 1000);
     else connect();
   }
+  fill(true);
   connect();
 })();
 "##

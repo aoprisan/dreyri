@@ -40,6 +40,9 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | Messages and visits are numbered per session, and the engine carries out a number only when it is above the last one | A message whose answer was lost can go again without counting twice. A first try that turns up late, behind newer ones, does nothing either |
 | A refused message leaves its number free | It changed nothing, so a repeat is refused the same way: a visit to a missing page is still a 404 |
 | A message goes again every second after no answer in 10 s, a 429 or a 5xx, for half a minute | A session without a stream lives as long. The messages behind it wait, which keeps the order |
+| Unsent text is kept in `sessionStorage`, and only for the reload into a new session | It belongs to the tab, no server sees it, and it is removed as soon as the new page has read it |
+| Fields are found again by `id`, or by the form's `id` and their `name`, on the same address | A new version of the app may have a different page. A field that isn't there waits: the message box of a chat comes back once the user has joined again |
+| Text that comes back is an `input` event | A search as you type then finds the same things again, without a special case |
 | When the stream ends for good, an empty message asks why, and only a 410 reloads the page | `EventSource` doesn't tell the status. Reloading while a proxy answers 502 would leave the tab on the proxy's error page |
 | Scroll positions are kept per history entry, in the browser script | The browser puts them back before the page has come over the stream, so it only gets it right without a network in between |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
@@ -116,7 +119,10 @@ What it costs:
 - After half a minute without an answer a message is given up. The text of a form comes back, a click is
   lost, and `#dreyri` gets `data-failed`, which the app has to give a style. The message may have arrived
   all the same, when only the answers were lost.
-- Messages that still wait are lost when the server restarts or the tab is closed or reloaded.
+- Clicks that still wait are lost when the server restarts, and everything is when the tab is closed or
+  reloaded by hand. Of a form that waits the text comes back after a restart. It may have arrived all the
+  same, when only the answer was lost.
+- After a restart only text comes back: no ticked boxes, choices, files or `contenteditable`.
 - Cleartext HTTP on 127.0.0.1, with one connection per tab: it needs a proxy with HTTPS and HTTP/2, that
   keeps ids out of its logs (see [the guide](DEPLOY.md)).
 - Not for production: Blood itself is pre-alpha.

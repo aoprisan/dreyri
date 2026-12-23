@@ -75,5 +75,12 @@ The spike is done: a database can work on its own thread (see the design).
 - Done when: browser checks show that a click whose answer is lost counts once, and that a tab outlives
   a proxy's 502.
 
+## 11. Text that survives a restart (done)
+- When the session is gone, the browser script keeps the text that was typed and not sent, and puts it
+  back after the reload, with the focus. Apps need no change.
+- Also for text the server refused, a form that was on its way, and a field that only shows up later.
+- Passwords, card numbers and one-time codes are never stored.
+- Done when: a browser check restarts the servers and finds the text.
+
 ## Not planned
 An ORM, auth or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

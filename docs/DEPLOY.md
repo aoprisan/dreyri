@@ -101,8 +101,9 @@ WantedBy=multi-user.target
 `guestbook.db` ends up in `/var/lib/guestbook`. A server holds at most 10,000 connections.
 
 **A restart is noticed.** Models live in memory, so every open tab reloads once the app is back, and starts
-anew at the same address. Until then it shows the page as it was. What was typed or clicked meanwhile is lost,
-and so are jobs that were still waiting for the database.
+anew at the same address. Until then it shows the page as it was. Text that was typed and not sent comes back, except in
+password and card fields. Clicks made meanwhile are lost, and so are jobs that were still waiting for the
+database.
 Run one process per app: two would not share sessions.
 
 ## Backups

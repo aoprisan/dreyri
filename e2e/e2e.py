@@ -331,6 +331,63 @@ def main():
             expect(t.locator("li")).to_have_count(1)
             print("ok  the page recovers from a server restart (with a new session)")
 
+            # What was typed survives a restart: half typed, refused, sent meanwhile, or in a field that
+            # only comes back later. `stored` is what the script kept for the reload.
+            def typist(url):
+                page = browser.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.add_init_script("window.stored = sessionStorage.getItem('dreyri-drafts')")
+                page.goto(url); expect(page.locator("#dreyri[data-online]")).to_be_visible()
+                return page
+            half, wrong, late = (typist("http://localhost:8085") for _ in range(3))
+            wrong.fill("#name", "n" * 41); wrong.press("#name", "Enter")
+            expect(wrong.locator("#name-error")).to_have_count(1)
+            talk = typist("http://localhost:8082")
+            def join():
+                talk.fill("#join input[name=name]", "Ada"); talk.press("#join input[name=name]", "Enter")
+                expect(talk.locator("#say")).to_be_visible()
+            join(); talk.fill("#say input", "as I was say")
+            find = typist("http://localhost:8083")
+            seek = typist("http://localhost:8083/search")
+            word = seek.locator("li a").first.inner_text()
+            seek.fill("input[name=q]", word); expect(seek.locator("h1")).to_have_text(f"Search: {word}")
+            find.fill("textarea", "a longer text")
+            find.evaluate("""() => {
+                const p = document.createElement("input"); p.type = "password"; p.value = "hunter2";
+                const c = document.createElement("input"); c.autocomplete = "cc-number"; c.value = "4242";
+                document.getElementById("add").append(p, c);
+            }""")
+            half.locator("#name").press_sequentially("half a na")
+            all_pages = (half, wrong, late, talk, find, seek)
+            for page in all_pages: page.evaluate("window.same = true")
+            for name in ("guestbook", "chat", "notes"): servers[name].kill(); servers[name].wait()
+            late.fill("#name", "sent too late"); late.press("#name", "Enter")
+            expect(late.locator("#name")).to_have_value("")
+            servers |= {"guestbook": start("guestbook", 8085, folder.name), "chat": start("chat", 8082), "notes": start("notes", 8083)}
+            for page in all_pages:
+                expect(page.locator("#dreyri[data-online]")).to_be_visible(timeout=20000)
+                for _ in range(100):
+                    try:
+                        if not page.evaluate("window.same || false"): break
+                    except Exception: pass  # It is just reloading.
+                    page.wait_for_timeout(100)
+                expect(page.locator("#dreyri[data-online]")).to_be_visible()
+            expect(half.locator("#name")).to_have_value("half a na")
+            half.keyboard.type("me"); half.keyboard.press("Enter")
+            expect(half.locator("li").first).to_have_text("half a name")
+            expect(half.locator("#name")).to_have_value("")
+            expect(wrong.locator("#name")).to_have_value("n" * 41)
+            expect(late.locator("#name")).to_have_value("sent too late")
+            join(); expect(talk.locator("#say input")).to_have_value("as I was say")
+            # The new session starts without the words, and gets them as if typed.
+            expect(seek.locator("input[name=q]")).to_have_value(word); expect(seek.locator("h1")).to_have_text(f"Search: {word}")
+            expect(find.locator("textarea")).to_have_value("a longer text")
+            kept = find.evaluate("window.stored")
+            assert "a longer text" in kept and "hunter2" not in kept and "4242" not in kept, kept
+            for page in all_pages: assert page.evaluate("sessionStorage.length") == 0
+            half.reload(); expect(half.locator("#name")).to_have_value("")
+            print("ok  what was typed survives a server restart, but passwords are never stored")
+
             assert not errors, errors
             browser.close()
     finally:
