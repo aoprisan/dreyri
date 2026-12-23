@@ -32,6 +32,10 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | The rate limit counts messages between two ticks | The engine has no clock, and the tick is already there. At worst a client sends twice the limit across a tick |
 | A form's buttons are disabled while its message is in flight, other buttons only with `data-dreyri-once` | Sending a form twice is a mistake. Pressing + twice is not, and those messages arrive in order |
 | Typing is sent after a pause of 200 ms, or before the next message | One message per word, and `update` never sees a click before the text typed ahead of it |
+| `fx.ask` takes a second message for when there is no answer | A failed save has to show, and with an argument an app can't forget it. An `Option` or `Result` in the answer would need a generic `Msg` |
+| The engine counts waiting jobs, per session and in all, and the queues have no bound | The limits are tested without threads, and there is one place where a job is refused |
+| `serve` without a worker is a lane that is closed | One path for all: a job that nobody will do fails |
+| `Work` gets and gives JSON | A Blood service can't be generic |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
 | `Runtime` is one operation on plain data | Services can't be generic in Blood, so types are erased at this line |
@@ -76,7 +80,7 @@ this repository:
 
 The names were there after `kill -9` and a restart. How it works:
 
-- `update` stays pure. It records `fx.ask(msg)`, and the engine hands the jobs out, as JSON.
+- `update` stays pure. It records `fx.ask(msg, otherwise)`, and the engine hands the jobs out, as JSON.
 - The app forks a worker next to `serve`. It takes jobs from a channel, one at a time and in order.
 - The way back is `http.WorkerLane`. Blood's own `FromPool` only answers HTTP requests, but the service
   can be replaced. Its layer is given a handle that wakes the server's loop, which then calls
@@ -91,12 +95,13 @@ What it costs:
 - A client can send any `Msg`, so also one meant as an answer. It only reaches that client's own
   `update`, and never the worker: only `fx.ask` does.
 
-## Known limits of 0.1
+## Known limits
 
 - State is lost on restart, and the page reloads into a new session, at the same address.
 - The scroll position is not restored when going back.
-- `update` can't reach services such as a database: that needs a new kind of effect. It runs on the
-  server's only thread, so publishing to a topic renders every subscriber before the next request.
+- One worker does all jobs, so a slow one holds up those behind it. Jobs that wait when the process is
+  stopped are lost.
+- `update` runs on the server's only thread, so publishing to a topic renders every subscriber before the next request.
 - A topic keeps no history: a session only hears what is published after it subscribed.
 - 10,000 sessions at most. One client can use them all, unless `Options.address_header` names the
   header in which your proxy writes the client's address.

@@ -10,6 +10,10 @@ priv enum TMsg {
     Shout { by: u64 }
     /// Answers itself, forever if nothing stops it.
     Echo
+    Ask { by: u64 }
+    Failed
+    /// Asks again whatever the answer is.
+    Again
 }
 
 @derive(Default)
@@ -26,6 +30,9 @@ impl Live<TMsg> for T {
             .Exit => fx.unsubscribe("t")
             .Shout(by) => fx.publish("t", .Add(by))
             .Echo => { m.n = m.n.saturating_add(1); fx.publish("t", .Echo) }
+            .Ask(by) => fx.ask(.Add(by), .Failed)
+            .Failed => m.name = "failed"
+            .Again => { m.n = m.n.saturating_add(1); fx.ask(.Again, .Again) }
         }
     }
     fn view(m: T, mut v: View<TMsg>) {
@@ -284,9 +291,9 @@ test "a session that sends too fast is refused until the next tick, and others a
 priv fn a_body(mut t: std.Tape) -> str {
     let parts: Vec<str> = [
         "{", "}", "[", "]", ":", ",", "\"", "\\", "\\\"", "\\u0000", "\\ud800", "null", "true", "-1", "1e999", "18446744073709551616", "\n", "👋", "é"
-        "\"msg\"", "\"fields\"", "\"name\"", "\"value\"", "\"by\"", "\"Add\"", "Add", "Rename", "Echo", "Shout"
+        "\"msg\"", "\"fields\"", "\"name\"", "\"value\"", "\"by\"", "\"Add\"", "Add", "Rename", "Echo", "Shout", "\"Again\""
         "{\"msg\":\"{\\\"Add\\\":{\\\"by\\\":", "}}\",\"fields\":[]}", "{\"msg\":\"\\\"Rename\\\"\",\"fields\":[{\"name\":\"name\",\"value\":\""
-        "\"}]}", "{\"msg\":\"\\\"Echo\\\"\",\"fields\":[]}", "/", "/n/", "%", "%2", "?", "&", "="
+        "\"}]}", "{\"msg\":\"\\\"Echo\\\"\",\"fields\":[]}", "{\"msg\":\"\\\"Again\\\"\",\"fields\":[]}", "/", "/n/", "%", "%2", "?", "&", "="
     ]
     let out = ""
     for _ in 0..t.pick(12) { out.push(parts[t.pick(parts.len())]) }
@@ -302,6 +309,7 @@ test "no body traps the engine, whatever a client writes" (seed: u64, mut t: std
     for _ in 0..8 {
         let body = a_body(mut t)
         let _ = run<T, TMsg>(mut s, .Event { sid: "a", body: body.clone() })
+        let _ = run<T, TMsg>(mut s, .Done { job: Job { sid: "a", msg: "", otherwise: body.clone() }, answer: .Some(body.clone()) })
         let _ = run<Site, TMsg>(mut site, .Visit { sid: "a", url: body.clone() })
         let _ = run<Site, TMsg>(mut site, .Open { sid: body.clone(), url: body.clone(), addr: body.clone() })
     }

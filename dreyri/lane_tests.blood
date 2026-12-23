@@ -1,0 +1,137 @@
+namespace dreyri
+
+priv fn open(sid: str) needs { Runtime } { let _ = Runtime.run(.Open { sid: sid.clone(), url: "/" }) }
+
+priv fn jobs() -> Vec<Job> needs { Runtime } { if Runtime.run(.Jobs) is .Jobs(all) { all.clone() } else { [] } }
+
+test "a job goes out once, and its answer reaches the session that asked" {
+    provide { TApp.Live(Store.new<T>()) } {
+        open("a")
+        open("b")
+        assert say("a", .Ask(5)) == .Updates([])
+        let all = jobs()
+        assert all.len() == 1 && all[0].msg == std.json.encode<TMsg>(.Add(5))
+        assert jobs().len() == 0
+        assert html_for(Runtime.run(.Done { job: all[0].clone(), answer: .Some(all[0].msg.clone()) }), "a").contains("&lt;b&gt; 5")
+        assert html_of("b").contains("&lt;b&gt; 0")
+    }
+}
+
+test "work that fails, or answers with something else, gives the other message" {
+    provide { TApp.Live(Store.new<T>()) } {
+        let none: Option<str> = .None
+        for answer in [move none, .Some(""), .Some("{"), .Some("{\"Drop\":{}}")] {
+            open("a")
+            let _ = say("a", .Ask(5))
+            assert html_for(Runtime.run(.Done { job: jobs()[0].clone(), answer: answer.clone() }), "a").contains("failed 0")
+        }
+    }
+}
+
+test "a session that asks for too much is refused, and others are not" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_jobs: 2 })) } {
+        open("a")
+        open("b")
+        let _ = say("a", .Ask(1))
+        let _ = say("a", .Ask(1))
+        assert html_for(say("a", .Ask(1)), "a").contains("failed 0")
+        assert say("b", .Ask(1)) == .Updates([])
+        let all = jobs()
+        assert all.len() == 3
+        // An answer makes room again.
+        let _ = Runtime.run(.Done { job: all[0].clone(), answer: .None })
+        assert say("a", .Ask(1)) == .Updates([])
+        assert jobs().len() == 1
+    }
+}
+
+test "a session that is gone still counts until its job is done" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_jobs_in_all: 1, idle_ms: 100 })) } {
+        let _ = Runtime.run(.Tick(1000))
+        open("a")
+        let _ = say("a", .Ask(1))
+        let _ = Runtime.run(.Tick(2000))
+        assert say("a", .Nothing) == .Gone
+        open("b")
+        assert html_for(say("b", .Ask(1)), "b").contains("failed 0")
+        // The save of a closed tab is still done. Its answer has nowhere to go.
+        let all = jobs()
+        assert all.len() == 1
+        assert Runtime.run(.Done { job: all[0].clone(), answer: .None }) == .Gone
+        assert say("b", .Ask(1)) == .Updates([])
+    }
+}
+
+test "an app that always asks again doesn't hang the server" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_jobs: 0 })), http.SseHub.None } {
+        open("a")
+        assert html_for(say("a", .Again), "a").contains("&lt;b&gt; ${MAX_PUBLISHED + 1}")
+    }
+    provide { TApp.Live(Store.new<T>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        lane.close()
+        open("a")
+        let _ = say("a", .Again)
+        hand_out(lane)
+        assert html_of("a").contains("&lt;b&gt; 2")
+        hand_out(lane)
+        assert html_of("a").contains("&lt;b&gt; 3")
+    }
+}
+
+/// Fails the odd ones.
+priv layer Evens: Work {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<TMsg>(job) catch { std.json.Bad { .. } => return .None }
+        if msg is .Add(by) && by % 2 == 0 { .Some(std.json.encode<TMsg>(.Add(by * 10))) } else { .None }
+    }
+}
+
+test "a closed lane finishes the jobs that wait, in order, on another thread" {
+    provide { std.tasks.PoolTasks, TApp.Live(Store.new<T>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        open("a")
+        for by in 1..5 { let _ = say("a", .Ask(by)) }
+        hand_out(lane)
+        lane.close()
+        scope {
+            let worker = fork { provide { Evens } { lane.run() } }
+            std.tasks.Task.join_ok(move worker)
+        }
+        assert html_of("a").contains("&lt;b&gt; 0")
+        take_answers(lane)
+        // 2 and 4 were answered with 20 and 40, and 1 and 3 failed.
+        assert html_of("a").contains("failed 60")
+    }
+}
+
+test "an abandoned lane fails the jobs that wait, and all later ones" {
+    provide { TApp.Live(Store.new<T>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        open("a")
+        open("b")
+        let _ = say("a", .Ask(1))
+        hand_out(lane)
+        lane.abandon()
+        take_answers(lane)
+        assert html_of("a").contains("failed 0")
+        let _ = say("b", .Ask(1))
+        hand_out(lane)
+        assert html_of("b").contains("failed 0")
+    }
+}
+
+test "a tick hands out the jobs itself" {
+    provide { TApp.Live(Store.new<T>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        lane.close()
+        open("a")
+        let _ = say("a", .Ask(1))
+        provide { Push(lane) } { let _ = http.Ticker.on_tick(1000) }
+        assert html_of("a").contains("failed 0")
+    }
+}

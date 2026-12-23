@@ -1,0 +1,77 @@
+/// For the browser checks: work that is slow, work that fails, and work asked for in `tick`.
+namespace jobs
+
+@derive(Default)
+pub struct Page { clicks: u64, note: str, ticking: bool }
+
+@derive(std.Json)
+pub enum Msg {
+    Click
+    Start { job: str }
+    /// Asks from the next `tick`.
+    Later
+    Answer { text: str }
+    Failed
+}
+
+impl dreyri.Live<Msg> for Page {
+    fn title(_m: Page) -> str { "Jobs" }
+
+    fn update(mut m: Page, msg: Msg, _input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Click => m.clicks = m.clicks.saturating_add(1)
+            .Start(job) => { m.note = "waiting"; fx.ask(Msg.Start { job: job.clone() }, Msg.Failed) }
+            .Later => { m.note = "waiting"; m.ticking = true }
+            .Answer(text) => m.note = text.clone()
+            .Failed => m.note = "failed"
+        }
+    }
+
+    fn view(m: Page, mut v: dreyri.View<Msg>) {
+        v.button([("id", "click")], "+", Msg.Click)
+        for job in ["slow", "quick", "bad"] { v.button([("id", job.clone())], job, Msg.Start { job: job.clone() }) }
+        v.button([("id", "later")], "later", Msg.Later)
+        v.leaf("p", [("id", "clicks")], "${m.clicks}")
+        v.leaf("p", [("id", "note")], m.note)
+    }
+
+    fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
+        if m.ticking { fx.ask(Msg.Start { job: "quick" }, Msg.Failed) }
+        m.ticking = false
+        false
+    }
+}
+
+@derive(dreyri.App)
+priv struct App { model: Page, msg: Msg }
+
+priv layer Worker: dreyri.Work {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        let .Start(name) = msg else { return .None }
+        if name == "bad" { return .None }
+        if name == "slow" {
+            let never = std.sync.WaitFlag.new()
+            let _ = never.wait_timeout(2_000_000_000)
+            never.close()
+        }
+        .Some(std.json.encode<Msg>(Msg.Answer { text: "$name is done" }))
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks, App.Live(dreyri.Store.new<Page>()) } {
+        let lane = dreyri.Lane.new()
+        defer lane.release()
+        scope {
+            let worker = fork {
+                defer lane.abandon()
+                provide { Worker } { lane.run() }
+            }
+            // `worker` has to be joined, also when serving fails.
+            defer std.tasks.Task.join_ok(move worker)
+            defer lane.close()
+            dreyri.serve_with(8084, lane)?
+        }
+    }
+}

@@ -78,9 +78,11 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
 }
 
 /// Ticks every session, and pushes the ones that changed.
-pub layer Push: http.Ticker needs { Runtime, http.SseHub } {
+priv layer Push(lane: view Lane): http.Ticker needs { Runtime, http.SseHub } {
     fn on_tick(now_ms: u64) -> http.TickAction {
         if Runtime.run(.Tick(now_ms)) is .Updates(all) { publish(all) }
+        // The loop already called `drain_into` in this turn, and the next one can be a second away.
+        hand_out(lane)
         .Continue
     }
 }
@@ -135,7 +137,16 @@ priv fn page(req: http.Request, addr: str) -> http.Response needs { Runtime, htt
 
 /// Serves on `127.0.0.1:port` until the process is stopped.
 pub fn serve(port: u16, options: Options = Options {}) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, http.RouteConflict } {
-    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push, http.WorkerLane.None, http.PipeLane.None } {
+    // Nobody works on this lane, so whatever `update` asks for fails.
+    let lane = Lane.new()
+    defer lane.release()
+    lane.close()
+    serve_with(port, lane, options)?
+}
+
+/// Like `serve`, for an app that uses `Effects.ask`: another thread has to call `Lane.run` on `lane`.
+pub fn serve_with(port: u16, lane: Lane, options: Options = Options {}) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, http.RouteConflict } {
+    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push(lane), OnLane(lane), http.PipeLane.None } {
         http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000) })?
     }
 }

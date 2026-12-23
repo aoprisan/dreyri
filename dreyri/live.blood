@@ -48,6 +48,10 @@ pub enum Call {
     /// `url` is the path to go to.
     Visit { sid: str, url: str }
     Tick { now_ms: u64 }
+    /// Takes the jobs asked for since the last time.
+    Jobs
+    /// `job` is over. `answer` is the message it gave, as JSON, or `.None` when it failed.
+    Done { job: Job, answer: Option<str> }
 }
 
 @derive(Eq, Show)
@@ -59,6 +63,7 @@ pub enum Answer {
     /// One for every session whose HTML the call changed.
     Updates(Vec<Update>)
     Unchanged
+    Jobs(Vec<Job>)
     /// The session is unknown or expired: the browser should reload.
     Gone
     /// The app has no page at that path.
@@ -83,6 +88,10 @@ pub struct Limits {
     pub max_sessions_per_address: u64 = 100
     /// Messages and visits of one session between two ticks, so in about a second.
     pub max_messages: u64 = 100
+    /// Jobs of one session that wait for their answer.
+    pub max_jobs: u64 = 20
+    /// The same for all sessions together. Each takes memory until it is done.
+    pub max_jobs_in_all: u64 = 1_000
     /// How long a session with no open stream is kept, so a dropped connection can resume.
     pub idle_ms: u64 = 30_000
 }
@@ -92,6 +101,8 @@ priv struct Session<M> {
     addr: str
     /// Messages and visits since the last tick.
     sent: u64 = 0
+    /// Jobs without an answer yet.
+    waiting: u64 = 0
     topics: Vec<str> = []
     title: str
     html: str
@@ -106,6 +117,10 @@ pub struct Store<M> {
     /// The time of the last tick, or 0 before the first one.
     priv now_ms: u64 = 0
     priv limits: Limits
+    /// Asked for, and not yet taken by `.Jobs`.
+    priv jobs: Vec<Job> = []
+    /// Jobs without an answer yet, also those of sessions that are gone.
+    priv waiting: u64 = 0
 }
 
 /// An empty store with the default `Limits`.
@@ -195,6 +210,20 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             if !Live.visit(mut all[i].model, at, mut fx) { return .NotFound }
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
+        .Jobs => .Jobs(std.mem.replace(mut s.jobs, Vec.new()))
+        .Done { job, answer } => {
+            s.waiting = s.waiting.saturating_sub(1)
+            let i = s.sessions.index_of_opt(job.sid) ?? return .Gone
+            let all = s.sessions.values_view_mut()
+            all[i].waiting = all[i].waiting.saturating_sub(1)
+            // An answer that isn't a `Msg` is a bug in the app's `Work`, so the work failed.
+            let msg = std.json.decode<Msg>(answer ?? "") catch {
+                std.json.Bad { .. } => std.json.decode<Msg>(job.otherwise) catch { std.json.Bad { .. } => return .Malformed }
+            }
+            let fx: Effects<Msg> = Effects {}
+            Live.update(mut all[i].model, msg, Input {}, mut fx)
+            .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
+        }
         .Tick(now_ms) => {
             // Sessions opened before the first tick were stamped 0: their idle time starts now.
             if s.now_ms == 0 {
@@ -230,7 +259,7 @@ priv fn may_send<M>(mut s: Store<M>, i: u64) -> bool {
 
 /// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.
 /// Answers with an update for each whose HTML or title is different.
-priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<Update> {
+priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<Update> {
     let dirty = Vec.filled<bool>(s.sessions.len(), false)
     for i in changed { dirty[i] = true }
     let published: u64 = 0
@@ -241,6 +270,21 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sen
             match one.effect {
                 .Subscribe(topic) => join(mut all[one.from].topics, topic)
                 .Unsubscribe(topic) => leave(mut all[one.from].topics, topic)
+                .Ask { msg, otherwise } => {
+                    if all[one.from].waiting < s.limits.max_jobs && s.waiting < s.limits.max_jobs_in_all {
+                        all[one.from].waiting += 1
+                        s.waiting += 1
+                        let sid = s.sessions.keys_view()[one.from].clone()
+                        s.jobs.push(Job { sid, msg: std.json.encode<Msg>(msg), otherwise: std.json.encode<Msg>(otherwise) })
+                        continue
+                    }
+                    published += 1
+                    if published > MAX_PUBLISHED { continue }
+                    let fx: Effects<Msg> = Effects {}
+                    Live.update(mut all[one.from].model, otherwise.clone(), Input {}, mut fx)
+                    dirty[one.from] = true
+                    for more in move sent_by<Msg>(one.from, move fx) { next.push(move more) }
+                }
                 .Publish { topic, msg } => {
                     published += 1
                     if published > MAX_PUBLISHED { continue }

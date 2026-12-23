@@ -27,7 +27,8 @@ change what `run` does with input. `just gate` must pass before every commit.
 |---|---|
 | `dreyri/live.blood` | `Live` trait, `Runtime` service, sessions, `run` (the engine: no I/O) |
 | `dreyri/app.blood` | `@derive(dreyri.App)`: writes the `Runtime` layer of an app |
-| `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish), as data |
+| `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish, ask), as data |
+| `dreyri/lane.blood` | `Work` and `Lane`: jobs for another thread, and the way back |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
 | `dreyri/diff.blood` | `changes`: a patch from the old HTML to the new, and its JSON |
@@ -35,6 +36,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
 | `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type) |
+| `e2e/jobs/` | An app for the browser checks of `Lane` |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
 ## Rules

@@ -16,7 +16,7 @@ def start(name, port):
     p.kill(); sys.exit(f"{name} did not start")
 
 def main():
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083), "jobs": start("jobs", 8084)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -150,6 +150,19 @@ def main():
             expect(c.locator("#reset")).to_be_enabled()
             expect(c.locator("#reset")).to_be_focused()
             print("ok  a button waits for its answer")
+
+            j, k = tab("http://localhost:8084"), tab("http://localhost:8084")
+            j.click("#quick"); expect(j.locator("#note")).to_have_text("quick is done")
+            j.click("#bad"); expect(j.locator("#note")).to_have_text("failed")
+            j.click("#slow"); expect(j.locator("#note")).to_have_text("waiting")
+            began = time.time()
+            for _ in range(20): k.click("#click")
+            expect(k.locator("#clicks")).to_have_text("20")
+            expect(j.locator("#note")).to_have_text("waiting")  # The job takes 2 s, so nobody waited for it.
+            print(f"ok  other tabs stay quick while a job is slow (20 clicks in {time.time() - began:.1f} s)")
+            expect(j.locator("#note")).to_have_text("slow is done")
+            j.click("#later"); expect(j.locator("#note")).to_have_text("quick is done", timeout=2500)
+            print("ok  answers and failures arrive without a click, also those of a tick")
 
             # Records every update, and can hide the next one from the client.
             spy = browser.new_page()

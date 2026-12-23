@@ -1,0 +1,136 @@
+/// Work off the server's thread: jobs go out, answers come back in.
+namespace dreyri
+
+/// What an app does with the messages it passes to `Effects.ask`. Write a layer for it:
+///
+///     priv layer Books: dreyri.Work needs { sql.Db } {
+///         fn work(job: str) -> Option<str> { .. }
+///     }
+///
+/// `job` is the message as JSON, and so is the answer. `.None` means that the work failed.
+pub service Work { fn work(job: str) -> Option<str> }
+
+priv struct Answered { job: Job, answer: Option<str> }
+
+/// Connects `serve_with` to the thread that does the work.
+///
+/// The engine limits how many jobs wait (`Limits.max_jobs_in_all`), so the queues need no bound.
+pub struct Lane {
+    priv jobs: std.sync.Channel<Job>
+    priv done: std.sync.Channel<Answered>
+    /// Wakes the server's loop, while it runs.
+    priv wake: std.sync.Mutex<Option<http.OffloadWake>>
+}
+
+/// Give it back with `release`, after the thread that runs it has been joined.
+pub fn Lane.new() -> Lane {
+    Lane {
+        jobs: std.sync.Channel.new<Job>(0)
+        done: std.sync.Channel.new<Answered>(0)
+        wake: std.sync.Mutex.new<Option<http.OffloadWake>>(.None)
+    }
+}
+
+pub fn Lane.release(move lane: Lane) {
+    let Lane { jobs, done, wake } = move lane
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move done)
+    release_wake(std.sync.Mutex.into_inner(move wake))
+}
+
+/// Does the jobs, one at a time and in order. Call it in a `fork`, inside a `provide` with what `Work`
+/// needs. It returns when the lane is closed and every job that was waiting is done.
+pub fn Lane.run(lane: Lane) needs { Work } {
+    loop {
+        let job = lane.jobs.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let answer = Work.work(job.msg)
+        answered(lane, move job, move answer)
+    }
+}
+
+/// Takes no more jobs: from now on they fail. `run` finishes those that wait.
+pub fn Lane.close(lane: Lane) { lane.jobs.close() }
+
+/// Closes the lane, and fails the jobs that wait. Put `defer lane.abandon()` first in the `fork` that
+/// calls `run`: if the database doesn't open, nobody waits for an answer that never comes.
+pub fn Lane.abandon(lane: Lane) {
+    lane.close()
+    loop {
+        match lane.jobs.try_recv() {
+            .Ok(job) => answered(lane, move job, .None)
+            .Err(_) => return
+        }
+    }
+}
+
+priv fn answered(lane: Lane, move job: Job, move answer: Option<str>) {
+    let _ = lane.done.try_send(Answered { job, answer })
+    // Signalled on a handle of our own: not while the lock is held.
+    let wake: Option<http.OffloadWake> = std.sync.Mutex.with(lane.wake, { mut w => match w { .Some(one) => .Some(one.share()), .None => .None } })
+    if wake is .Some(one) { one.signal() }
+    release_wake(move wake)
+}
+
+priv fn release_wake(move wake: Option<http.OffloadWake>) {
+    match move wake { .Some(w) => w.release(), .None => () }
+}
+
+/// Puts `new` in the lane, and gives back what was there.
+priv fn set_wake(lane: Lane, move new: Option<http.OffloadWake>) -> Option<http.OffloadWake> {
+    // A closure can't move what it captures, but it can empty another lock.
+    let hand = std.sync.Mutex.new(move new)
+    let old = std.sync.Mutex.with(lane.wake, { mut w =>
+        let one = std.sync.Mutex.with(hand, { mut h => std.mem.replace(mut h, .None) })
+        std.mem.replace(mut w, move one)
+    })
+    release_wake(std.sync.Mutex.into_inner(move hand))
+    move old
+}
+
+/// Passes the answers that are in to the engine, and sends out the new HTML.
+priv fn take_answers(lane: Lane) needs { Runtime, http.SseHub } {
+    loop {
+        match lane.done.try_recv() {
+            .Ok(a) => finish(a.job, a.answer)
+            .Err(_) => return
+        }
+    }
+}
+
+/// Passes the jobs that were asked for to the lane. On a closed lane they fail at once. What `update`
+/// asks for in answer to that goes out in the next turn, so an app that always asks again can't hang
+/// the server.
+priv fn hand_out(lane: Lane) needs { Runtime, http.SseHub } {
+    let .Jobs(all) = Runtime.run(.Jobs) else { return }
+    for job in all {
+        if lane.jobs.try_send(job.clone()) is .Err(_) { finish(job, .None) }
+    }
+}
+
+priv fn finish(job: Job, answer: Option<str>) needs { Runtime, http.SseHub } {
+    if Runtime.run(.Done { job: job.clone(), answer: answer.clone() }) is .Updates(all) { publish(all) }
+}
+
+/// The way back onto the server's thread. `http.WorkerLane` is meant for HTTP requests that take long,
+/// but the server's loop also gives it a handle to wake the loop with. Once woken it calls
+/// `drain_into`, and right after that it flushes the event streams.
+priv layer OnLane(lane: view Lane): http.WorkerLane needs { Runtime, http.SseHub } {
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { false }
+    fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
+    fn claim_reactor(_reactor_id: u64, move wake: http.OffloadWake) -> bool {
+        release_wake(set_wake(lane, .Some(move wake)))
+        true
+    }
+    fn release_reactor(_reactor_id: u64) { release_wake(set_wake(lane, .None)) }
+    // Only for routes with `BodyPlan.Worker`, and `Server` has none.
+    fn try_submit(_reactor_id: u64, _conn: http.ConnId, _meta: http.RequestMeta, move req: http.Request, move _body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        .Err((http.Overloaded { in_flight: 0, max_in_flight: 0, retry_after_secs: .None }, move req))
+    }
+    fn drain_into(_reactor_id: u64, mut _out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        take_answers(lane)
+        hand_out(lane)
+        0
+    }
+    fn in_flight() -> u64 { 0 }
+}

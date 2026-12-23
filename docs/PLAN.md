@@ -43,8 +43,8 @@ The feature that makes a demo worth showing: several people on one page.
 
 The spike is done: a database can work on its own thread (see the design).
 
-## 7. Storage
-- `fx.ask(msg)` in `Effects`: the app's `Work` layer gets `msg` on the worker's thread, and its answer
+## 7. Storage (done)
+- `fx.ask(msg, otherwise)` in `Effects`: the app's `Work` layer gets `msg` on the worker's thread, and its answer
   arrives in `update` as another `Msg`. dreyri itself does not depend on a database.
 - `Lane`: the jobs, the answers and the wake-up. `serve` works without one, as it does now.
 - Decide and test what `update` sees when the queue is full, the work fails, or the session is gone.
