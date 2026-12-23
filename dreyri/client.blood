@@ -67,6 +67,7 @@ pub const CLIENT_JS: str = r##"(() => {
     const t = document.createElement("template");
     t.innerHTML = html;
     children(root, t.content);
+    restore();
   }
 
   // One request at a time, so messages arrive in the order they were made.
@@ -75,12 +76,20 @@ pub const CLIENT_JS: str = r##"(() => {
   function post(path, body, failed, done) {
     let status = 0;
     queue = queue.then(async () => {
-      const r = await fetch("/_dreyri/" + path, { method: "POST", headers: { "X-Dreyri-Session": sid }, body });
+      let r;
+      // 429: too many in this second, and this one did nothing yet. It goes again, still in order.
+      for (let tries = 0; ; tries++) {
+        r = await fetch("/_dreyri/" + path, { method: "POST", headers: { "X-Dreyri-Session": sid }, body });
+        if (r.status !== 429 || tries === 5) break;
+        await new Promise((next) => setTimeout(next, 1000));
+      }
       status = r.status;
       if (r.status === 410) location.reload();
       else if (!r.ok) throw new Error("status " + r.status);
+      root.removeAttribute("data-failed");
     }).catch((e) => {
       console.error("dreyri: message not delivered", e);
+      root.setAttribute("data-failed", ""); // For the app's CSS: see `Live.style`.
       if (failed) failed(status);
     }).finally(done);
   }
@@ -106,18 +115,48 @@ pub const CLIENT_JS: str = r##"(() => {
     typing.set(el, setTimeout(flush, 200));
   });
 
+  // Where each entry of the tab's history was scrolled to. The browser can't put that back itself: the
+  // page of the entry comes later, from the server.
+  const scrolled = new Map();
+  const mark = () => Date.now() + "-" + Math.random();
+  let entry = history.state?.dreyri, back = null;
+  if (!entry) history.replaceState({ dreyri: entry = mark() }, "");
+  history.scrollRestoration = "manual";
+  addEventListener("pageshow", () => { history.scrollRestoration = "manual"; });
+  addEventListener("pagehide", () => { history.scrollRestoration = "auto"; }); // For a reload.
+  // While the page of an entry is still to come, `back` is its position and `scrollY` is not.
+  const leave = () => scrolled.set(entry, back ?? scrollY);
+  function restore() { if (back !== null) scrollTo(0, back); }
+  // Whoever scrolls by hand is not pulled back.
+  for (const by of ["wheel", "touchmove", "keydown"]) addEventListener(by, () => { back = null; }, { passive: true });
+
   // Tells the server which page the address bar shows. When there is none, a reload shows the 404.
+  let visits = 0;
   function visit() {
+    const mine = ++visits;
     flush();
-    post("visit", location.pathname + location.search, (status) => { if (status === 404) location.reload(); });
+    post("visit", location.pathname + location.search, (status) => { if (status === 404) location.reload(); }, () => {
+      // The page itself comes over the stream, a little before or after this. By now the tab may be on
+      // its way elsewhere, and then `back` is not about this visit.
+      if (mine !== visits) return;
+      restore();
+      setTimeout(() => { if (mine === visits) back = null; }, 500);
+    });
   }
-  addEventListener("popstate", visit);
+  addEventListener("popstate", (e) => {
+    leave();
+    entry = e.state?.dreyri;
+    back = entry ? scrolled.get(entry) ?? 0 : null; // No entry: a link to a part of this page.
+    visit();
+  });
 
   document.addEventListener("click", (e) => {
     const link = e.target.closest("[data-dreyri-link]");
     if (link && link.origin === location.origin && !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
       e.preventDefault();
-      if (link.href !== location.href) history.pushState(null, "", link.href);
+      leave();
+      back = null;
+      if (link.href !== location.href) history.pushState({ dreyri: entry = mark() }, "", link.href);
       visit();
       scrollTo(0, 0);
       return;

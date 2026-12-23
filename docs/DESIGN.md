@@ -36,6 +36,8 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | The engine counts waiting jobs, per session and in all, and the queues have no bound | The limits are tested without threads, and there is one place where a job is refused |
 | `serve` without a worker is a lane that is closed | One path for all: a job that nobody will do fails |
 | `Work` gets and gives JSON | A Blood service can't be generic |
+| A message refused with 429 is sent again after a second, five times at most | It did nothing yet, so sending it twice is safe, and the queue keeps the order |
+| Scroll positions are kept per history entry, in the browser script | The browser puts them back before the page has come over the stream, so it only gets it right without a network in between |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
 | `Runtime` is one operation on plain data | Services can't be generic in Blood, so types are erased at this line |
@@ -92,21 +94,23 @@ What it costs:
 - `sql.Db` is not `shareable`, so the worker opens the database itself, inside its `fork`.
 - With one worker, a slow job holds up every job behind it: a save behind the 1.5 s job took 1.5 s.
 - `sql.sqlite.Open` uses `synchronous = NORMAL`: losing power (not a crash) can lose the last saves.
-- A client can send any `Msg`, so also one meant as an answer. An answer that leads to a `publish`
-  should carry nothing: `Saved` in `examples/guestbook` publishes the name the model was saving. It only reaches that client's own
-  `update`, and never the worker: only `fx.ask` does.
+- A client can send any `Msg`, so also one meant as an answer. It reaches that client's own `update`, and
+  never the worker: only `fx.ask` does. So an answer that leads to a `publish` should carry nothing:
+  `Saved` in `examples/guestbook` publishes the name that the model was saving.
 
 ## Known limits
 
 - State is lost on restart, and the page reloads into a new session, at the same address.
-- The scroll position is not restored when going back.
+- Scroll positions are forgotten when the page reloads, and only the page itself has one: not a box that
+  scrolls inside it.
 - One worker does all jobs, so a slow one holds up those behind it. Jobs that wait when the process is
   stopped are lost.
 - `update` runs on the server's only thread, so publishing to a topic renders every subscriber before the next request.
 - A topic keeps no history: a session only hears what is published after it subscribed.
 - 10,000 sessions at most. One client can use them all, unless `Options.address_header` names the
   header in which your proxy writes the client's address.
-- A message refused for being too fast is dropped. The text of a form comes back, a click is lost.
-- Cleartext HTTP on 127.0.0.1. Put a TLS proxy in front. The id also appears in the stream's URL,
-  so keep that path's query out of proxy logs.
+- A message that the network loses is not sent again: it may have arrived. The text of a form comes back,
+  a click is lost, and `#dreyri` gets `data-failed`, which the app has to give a style.
+- Cleartext HTTP on 127.0.0.1, with one connection per tab: it needs a proxy with HTTPS and HTTP/2, that
+  keeps ids out of its logs (see [the guide](DEPLOY.md)).
 - Not for production: Blood itself is pre-alpha.

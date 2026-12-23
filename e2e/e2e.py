@@ -185,6 +185,46 @@ def main():
             expect(g.locator("li")).to_have_text(["Alan", "<b>Ada</b>"])
             print("ok  names survive a restart, and new tabs see them")
 
+            n = tab("http://localhost:8083")
+            n.add_style_tag(content="ul{margin-bottom:3000px}")  # Only the list is long.
+            # As over a real network. When the page comes at once, the browser gets this right by itself.
+            n.route("**/_dreyri/visit", lambda r: (n.wait_for_timeout(200), r.continue_()))
+            def at(y):
+                for _ in range(60):
+                    if abs(n.evaluate("scrollY") - y) < 2: return
+                    n.wait_for_timeout(50)
+                raise AssertionError(f"scrolled to {n.evaluate('scrollY')}, not {y}")
+            n.evaluate("scrollTo(0, 900)")
+            n.evaluate("document.querySelector('li a').click()")
+            expect(n.locator("li")).to_have_count(0); at(0)
+            n.go_back(); expect(n.locator("li")).not_to_have_count(0); at(900)
+            n.go_forward(); expect(n.locator("li")).to_have_count(0); at(0)
+            n.go_back(); expect(n.locator("li")).not_to_have_count(0); at(900)
+            # Back and forward, faster than the pages come.
+            n.go_forward(); n.go_back(); n.go_forward(); n.go_back()
+            n.wait_for_timeout(1500); expect(n.locator("li")).not_to_have_count(0); at(900)
+            n.wait_for_timeout(600); n.evaluate("scrollTo(0, 300)"); n.wait_for_timeout(1200); at(300)
+            print("ok  going back scrolls to where the page was")
+
+            s = tab("http://localhost:8080")
+            refused = []
+            def twice(r):
+                if len(refused) < 2: refused.append(r); r.fulfill(status=429)
+                else: r.continue_()
+            s.route("**/_dreyri/event", twice)
+            s.click("#inc"); s.click("#inc"); s.click("#dec")
+            expect(s.locator("#count")).to_have_text("1", timeout=8000)
+            assert len(refused) == 2 and s.locator("[data-failed]").count() == 0
+            s.unroute("**/_dreyri/event")
+            s.evaluate("for (let i = 0; i < 300; i++) document.getElementById('inc').click()")
+            expect(s.locator("#count")).to_have_text("301", timeout=15000)
+            s.route("**/_dreyri/event", lambda r: r.abort())
+            s.click("#inc"); expect(s.locator("#dreyri[data-failed]")).to_be_visible()
+            s.unroute("**/_dreyri/event")
+            s.click("#inc"); expect(s.locator("#dreyri[data-failed]")).to_have_count(0)
+            expect(s.locator("#count")).to_have_text("302")
+            print("ok  clicks that come too fast are sent again, and a lost one shows")
+
             # Records every update, and can hide the next one from the client.
             spy = browser.new_page()
             spy.on("pageerror", lambda e: errors.append(str(e)))

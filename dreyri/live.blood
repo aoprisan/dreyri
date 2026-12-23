@@ -8,6 +8,10 @@ pub trait Live<Msg> {
     fn title(m: Self) -> str
     /// CSS for the page, sent once with the first render. It is written as is, so never build it
     /// from user input.
+    ///
+    /// The page is in `#dreyri`. That element has the attribute `data-online` while the server can reach
+    /// the tab, and `data-failed` from a message that didn't arrive until the next one that does:
+    /// `#dreyri[data-failed]::after{content:"That didn't work. Try again."}`
     fn style(_m: Self) -> str { "" }
     /// Applies one message. `input` holds the fields of a submitted form, and is empty otherwise.
     /// Any client can send any `Msg` value, so check it as you would check a request body.

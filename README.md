@@ -56,6 +56,6 @@ just run guestbook # http://localhost:8085, kept in SQLite
 just test
 ```
 
-Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file, kept in a database. Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
+Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file, kept in a database. To put an app online, read [the guide](docs/DEPLOY.md). Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
 
 dreyri is [MIT licensed](LICENSE).

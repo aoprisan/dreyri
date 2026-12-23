@@ -28,7 +28,7 @@ pub enum Msg {
 impl dreyri.Live<Msg> for Book {
     fn title(_m: Book) -> str { "Guestbook" }
 
-    fn style(_m: Book) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:30rem}form{display:grid;gap:.5rem;justify-items:start}input,button{font:inherit;padding:.3em .6em}.error{color:#b91c1c;margin:0}" }
+    fn style(_m: Book) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:30rem}form{display:grid;gap:.5rem;justify-items:start}input,button{font:inherit;padding:.3em .6em}.error{color:#b91c1c;margin:0}#dreyri[data-failed]::after{content:'The server could not be reached. Try again.'}" }
 
     fn start(mut _m: Book, mut fx: dreyri.Effects<Msg>) {
         fx.subscribe("signatures")

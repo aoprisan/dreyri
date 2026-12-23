@@ -381,5 +381,5 @@ The finished app is [`examples/guestbook`](../examples/guestbook/main.blood).
 - **The server speaks first:** write `tick`, which runs about once a second. See
   [`examples/counter`](../examples/counter/main.blood).
 - **Rooms people join and leave:** [`examples/chat`](../examples/chat/main.blood).
-- **How it works, and its limits:** [the design](DESIGN.md). Read it before you put anything online:
-  dreyri serves plain HTTP on localhost, so it needs a proxy with TLS in front.
+- **Putting it online:** [a proxy with HTTPS, limits, backups](DEPLOY.md).
+- **How it works, and its limits:** [the design](DESIGN.md).

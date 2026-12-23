@@ -4,6 +4,7 @@ Server-side Elm architecture for web apps, in Blood. State, `Msg`, `update` and 
 server. The browser gets new HTML over server-sent events and morphs the page into it.
 
 - `docs/PLAN.md`: what to build next, in order, with the definition of done for each phase
+- `docs/DEPLOY.md`: proxies, limits and backups for an app that is online
 - `docs/DESIGN.md`: the decisions so far and why. Update it when you change one.
 
 ## Before writing Blood
