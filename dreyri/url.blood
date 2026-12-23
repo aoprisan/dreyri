@@ -1,0 +1,82 @@
+/// Where a tab is, and the path patterns that apps match it against.
+namespace dreyri
+
+/// `/notes/7?sort=new`. Written by the client, so check its parts like any other input.
+@derive(Eq, Show)
+pub struct Url {
+    /// As sent, still percent-encoded. Always starts with `/`.
+    pub path: str
+    pub query: Vec<Field> = []
+}
+
+/// `.None` when `text` is not a path on this site.
+pub fn Url.parse(text: str) -> Option<Url> {
+    if !text.starts_with("/") { return .None }
+    let cut = text.find("?") ?? text.len()
+    let query: Vec<Field> = []
+    if cut < text.len() {
+        for (name, value) in http.Form.parse(text[cut + 1..text.len()]) { query.push(Field { name: name.clone(), value: value.clone() }) }
+    }
+    .Some(Url { path: text[0..cut].clone(), query })
+}
+
+/// The first query value called `name`, or `""`.
+pub fn Url.get(u: Url, name: str) -> str { first(u.query, name) }
+
+/// The path parameters when the path fits `pattern`, such as `/notes/{id}`. A `{name}` stands for one
+/// segment that is not empty, and arrives percent-decoded.
+pub fn Url.at(u: Url, pattern: str) -> Option<Params> {
+    let want = pattern.split("/")
+    let have = u.path.split("/")
+    if want.len() != have.len() { return .None }
+    let fields: Vec<Field> = []
+    for i in 0..want.len() {
+        if want[i].starts_with("{") && want[i].ends_with("}") {
+            let value = percent_decoded(have[i])
+            if value == "" { return .None }
+            fields.push(Field { name: want[i][1..want[i].len() - 1].clone(), value })
+        } else if want[i] != have[i] { return .None }
+    }
+    .Some(Params { fields })
+}
+
+/// The `{name}` parts of a path.
+@derive(Eq, Show)
+pub struct Params { priv fields: Vec<Field> }
+
+/// The parameter called `name`, or `""` when the pattern has none.
+pub fn Params.get(p: Params, name: str) -> str { first(p.fields, name) }
+
+priv fn first(fields: Vec<Field>, name: str) -> str {
+    for f in fields { if f.name == name { return f.value.clone() } }
+    ""
+}
+
+/// `""` when `text` has a broken escape, or is not UTF-8 once decoded.
+priv fn percent_decoded(text: str) -> str {
+    let src: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(src.len)
+    let i: u64 = 0
+    while i < src.len {
+        if src[i] == '%' {
+            if src.len - i < 3 { return "" }
+            let .Some(high) = hex(src[i + 1]) else { return "" }
+            let .Some(low) = hex(src[i + 2]) else { return "" }
+            out.push_byte(high * 16 + low)
+            i += 3
+        } else {
+            out.push_byte(src[i])
+            i += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn hex(c: u8) -> Option<u8> {
+    match c {
+        _ if c >= '0' && c <= '9' => .Some(c - '0')
+        _ if c >= 'a' && c <= 'f' => .Some(c - 'a' + 10)
+        _ if c >= 'A' && c <= 'F' => .Some(c - 'A' + 10)
+        _ => .None
+    }
+}

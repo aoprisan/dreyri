@@ -5,6 +5,8 @@ priv const ROUTE_PAGE: u32 = 1
 priv const ROUTE_CLIENT: u32 = 2
 priv const ROUTE_STREAM: u32 = 3
 priv const ROUTE_EVENT: u32 = 4
+priv const ROUTE_VISIT: u32 = 5
+priv const ROUTE_HOME: u32 = 6
 
 priv const CSP: str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
@@ -13,21 +15,23 @@ priv struct Streams { by_conn: Map<u64, str> }
 
 priv fn streams_new() -> std.sync.Mutex<Streams> { std.sync.Mutex.new(Streams { by_conn: Map.new() }) }
 
-/// Serves the app in `Runtime` at `/`.
+/// Serves the app in `Runtime` at `/` and every path below it, except `/_dreyri/`.
 pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
     let streams: std.sync.Mutex<Streams> = streams_new()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, "/", ROUTE_PAGE)?
+        b.add(.Get, "/", ROUTE_HOME)?
+        b.add(.Get, "/*path", ROUTE_PAGE)?
         b.add(.Get, "/_dreyri/client.js", ROUTE_CLIENT)?
         b.add_stream(.Get, "/_dreyri/stream", ROUTE_STREAM)?
         b.add_with_plan(.Post, "/_dreyri/event", ROUTE_EVENT, .Buffer { max_bytes: .Some(64 * 1024) })?
+        b.add_with_plan(.Post, "/_dreyri/visit", ROUTE_VISIT, .Buffer { max_bytes: .Some(8 * 1024) })?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(res) { return .Reply(move res) }
         match req.route_id {
-            ROUTE_PAGE => .Reply(page())
+            ROUTE_HOME | ROUTE_PAGE => .Reply(page(req))
             ROUTE_CLIENT => .Reply(http.Response.text(200, CLIENT_JS.clone())
                 .with_content_type("text/javascript; charset=utf-8")
                 .with_header("Cache-Control", "no-cache")
@@ -44,12 +48,13 @@ pub layer Server: http.Exchange needs { Runtime, http.SseHub, std.sys.Random } {
             }
             // The session id must come in a header: another site cannot send one without a CORS
             // preflight, which this server never grants.
-            ROUTE_EVENT => {
+            ROUTE_EVENT | ROUTE_VISIT => {
                 let sid = req.header("X-Dreyri-Session") ?? ""
                 let body = std.text.from_utf8_slice(req.body_bytes()) ?? ""
-                .Reply(http.Response.empty(match Runtime.run(.Event { sid: sid.clone(), body }) {
+                .Reply(http.Response.empty(match Runtime.run(if req.route_id == ROUTE_VISIT { .Visit { sid, url: body } } else { .Event { sid, body } }) {
                     .Updates(all) => { publish(all); 204 }
                     .Gone => 410
+                    .NotFound => 404
                     _ => 400
                 }))
             }
@@ -84,9 +89,15 @@ priv fn new_sid() -> str needs { std.sys.Random } fails { std.os.Errno } {
     out.to_str() ?? ""
 }
 
-priv fn page() -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
+priv fn page(req: http.Request) -> http.Response needs { Runtime, http.SseHub, std.sys.Random } {
     let sid = new_sid() catch { std.os.Errno { .. } => return http.Response.status(503) }
-    let .Page { title, style, html, others } = Runtime.run(.Open(sid.clone())) else { return http.Response.status(503) }
+    let url = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(404)
+    if url.starts_with("/_dreyri/") { return http.Response.status(404) }
+    let query = std.text.from_utf8_slice(req.query()) ?? ""
+    if query != "" { url.push("?$query") }
+    let opened = Runtime.run(.Open { sid: sid.clone(), url })
+    if opened is .NotFound { return http.Response.status(404) }
+    let .Page { title, style, html, others } = opened else { return http.Response.status(503) }
     publish(others)
     let b = http.HtmlBuf.new()
     b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")

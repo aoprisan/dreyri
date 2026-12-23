@@ -1,0 +1,135 @@
+/// Several pages: a list, one page per note, and a search whose words are in the address.
+namespace notes
+
+pub struct Note { id: u64, title: str, text: str }
+
+pub enum Page {
+    List
+    One { id: u64 }
+    Search { words: str }
+}
+
+pub struct Notes { notes: Vec<Note>, next_id: u64, page: Page }
+
+impl Default for Notes {
+    fn default() -> Notes {
+        Notes {
+            notes: [
+                Note { id: 1, title: "Dreyri", text: "Old Norse for flowing blood." },
+                Note { id: 2, title: "Elm", text: "A model, messages, update and view." },
+            ]
+            next_id: 3
+            page: .List
+        }
+    }
+}
+
+@derive(std.Json, Copy)
+pub enum Msg {
+    Add
+    Remove { id: u64 }
+}
+
+const MAX_NOTES: u64 = 200
+const MAX_TITLE: u64 = 100
+const MAX_TEXT: u64 = 5000
+
+priv fn find(notes: Vec<Note>, id: u64) -> Option<view Note> from { notes } {
+    for i in 0..notes.len() { if notes[i].id == id { return notes.get_view(i) } }
+    .None
+}
+
+priv fn listed(notes: Vec<Note>, words: str, mut v: dreyri.View<Msg>) {
+    v.el("ul", [], { mut v =>
+        for n in notes {
+            if !n.title.contains(words) && !n.text.contains(words) { continue }
+            v.el("li", [("id", "note-${n.id}")], { mut v => v.link([], "/notes/${n.id}", n.title) })
+        }
+    })
+}
+
+impl dreyri.Live<Msg> for Notes {
+    fn title(m: Notes) -> str {
+        match m.page {
+            .List => "Notes"
+            .One(id) => if find(m.notes, id) is .Some(n) { n.title.clone() } else { "Removed" }
+            .Search(words) => "Search: $words"
+        }
+    }
+    fn style(_m: Notes) -> str { "body{font:18px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem;color:#1c1917;background:#fafaf9}form{display:grid;gap:.5rem;margin:1rem 0}input,textarea,button{font:inherit;padding:.4rem .7rem}button{justify-self:start}nav{display:flex;gap:1rem;align-items:center}p{white-space:pre-wrap;overflow-wrap:anywhere}" }
+
+    fn visit(mut m: Notes, url: dreyri.Url, mut _fx: dreyri.Effects<Msg>) -> bool {
+        if url.at("/") is .Some(_) { m.page = .List; return true }
+        if url.at("/search") is .Some(_) { m.page = .Search(url.get("q")); return true }
+        if url.at("/notes/{id}") is .Some(p) {
+            let id = std.num.parse_u64(p.get("id")) ?? return false
+            if find(m.notes, id) is .None { return false }
+            m.page = .One(id)
+            return true
+        }
+        false
+    }
+
+    fn update(mut m: Notes, msg: Msg, input: dreyri.Input, mut _fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Add => {
+                let title = input.get("title").trim()
+                let text = input.get("text").trim()
+                if title == "" || title.len() > MAX_TITLE || text.len() > MAX_TEXT || m.notes.len() >= MAX_NOTES { return }
+                m.notes.push(Note { id: m.next_id, title, text })
+                m.next_id += 1
+            }
+            .Remove(id) => m.notes.retain { n => n.id != id }
+        }
+    }
+
+    fn view(m: Notes, mut v: dreyri.View<Msg>) {
+        v.el("nav", [], { mut v =>
+            v.link([], "/", "All notes")
+            v.link([], "/search?q=blood", "About blood")
+        })
+        match m.page {
+            .List => {
+                v.leaf("h1", [], "Notes")
+                listed(m.notes, "", mut v)
+                v.form([("id", "add")], .Add, { mut v =>
+                    v.void("input", [("name", "title"), ("placeholder", "Title"), ("aria-label", "Title"), ("maxlength", "100"), ("required", "")])
+                    v.leaf("textarea", [("name", "text"), ("placeholder", "Text"), ("aria-label", "Text"), ("maxlength", "5000")], "")
+                    v.leaf("button", [], "Add")
+                })
+            }
+            .One(id) => {
+                let .Some(n) = find(m.notes, id) else { v.leaf("h1", [], "Removed"); return }
+                v.leaf("h1", [], n.title)
+                v.leaf("p", [], n.text)
+                v.button([], "Remove", .Remove(id))
+            }
+            .Search(words) => {
+                v.leaf("h1", [], "Search: $words")
+                listed(m.notes, words, mut v)
+            }
+        }
+    }
+}
+
+priv layer App: dreyri.Runtime {
+    let store: std.sync.Mutex<dreyri.Store<Notes>> = dreyri.Store.new<Notes>()
+    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Notes, Msg>(mut s, call) }) }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, App } {
+        std.sys.Stdio.eprintln("http://localhost:8083")
+        dreyri.serve(8083)?
+    }
+}
+
+test "only pages of notes that exist can be visited" {
+    let m: Notes = Default.default()
+    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
+    for (path, known) in [("/", true), ("/notes/2", true), ("/search?q=x", true), ("/notes/9", false), ("/notes/-1", false), ("/notes/99999999999999999999", false), ("/nope", false)] {
+        let .Some(url) = dreyri.Url.parse(path) else { assert false; return }
+        assert dreyri.Live.visit(mut m, url, mut fx) == known
+    }
+    assert dreyri.Live.title(m) == "Search: x"
+}

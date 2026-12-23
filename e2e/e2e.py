@@ -16,7 +16,7 @@ def start(name, port):
     p.kill(); sys.exit(f"{name} did not start")
 
 def main():
-    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082)}
+    servers = {"counter": start("counter", 8080), "todo": start("todo", 8081), "chat": start("chat", 8082), "notes": start("notes", 8083)}
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -79,6 +79,34 @@ def main():
             say(bob, "quiet here")
             expect(bob.locator("li")).to_have_text(["bob joined", "bob quiet here"])
             print("ok  two tabs hear each other, until one leaves the room")
+
+            n = tab("http://localhost:8083")
+            n.evaluate("window.same = true")
+            n.fill("input[name=title]", "Ást & blóð"); n.fill("textarea", "line one\nline two"); n.click("#add button")
+            n.click("text=Ást & blóð")
+            expect(n.locator("h1")).to_have_text("Ást & blóð")
+            expect(n).to_have_url("http://localhost:8083/notes/3")
+            expect(n).to_have_title("Ást & blóð")
+            n.click("text=About blood")
+            expect(n.locator("h1")).to_have_text("Search: blood")
+            expect(n.locator("li")).to_have_text(["Dreyri"])
+            n.click("text=Dreyri")
+            expect(n.locator("h1")).to_have_text("Dreyri")
+            n.go_back()
+            expect(n.locator("h1")).to_have_text("Search: blood")
+            n.go_back()
+            expect(n.locator("p")).to_have_text("line one\nline two")
+            expect(n).to_have_url("http://localhost:8083/notes/3")
+            n.go_back(); n.go_forward(); n.go_forward()
+            expect(n.locator("h1")).to_have_text("Search: blood")
+            assert n.evaluate("window.same"), "a link reloaded the page"
+            n.reload()
+            expect(n.locator("h1")).to_have_text("Search: blood")
+            # The reload is a new session, which never had note 3.
+            n.go_back()
+            expect(n.locator("#dreyri")).to_have_count(0)
+            assert browser.new_page().goto("http://localhost:8083/notes/99").status == 404
+            print("ok  links, back and forward change the page without a reload")
 
             # Records every update, and can hide the next one from the client.
             spy = browser.new_page()

@@ -2,13 +2,18 @@
 
 ## One round trip
 
-1. `GET /` creates a session (`Default` model, 128-bit random id) and returns the rendered page.
+1. `GET` on any page creates a session (`Default` model, 128-bit random id), runs `start` and
+   `visit(url)`, and returns the rendered page. `visit` answering `false` is a 404, and no session.
 2. `client.js` opens `GET /_dreyri/stream?sid=…`. The server answers with the latest render.
 3. A click posts `{"msg": "<JSON of Msg>", "fields": [...]}` to `/_dreyri/event`, with the id in a header.
 4. The engine decodes `Msg`, runs `update`, carries out its effects, then runs `view` for every session
    that was reached. What changed is sent to its session's stream as an SSE `render` event. The
    POST itself answers 204.
 5. The browser rebuilds the HTML from the last one it had, and morphs the page: elements with an `id` are matched by id, the rest by position.
+
+A `View.link` or the back button changes the address first, then posts the new path to
+`/_dreyri/visit`. That runs `visit` on the same session, and the change arrives as any other update,
+with the title. If the server refuses the path, the browser reloads it, and shows the real 404.
 
 ## Decisions
 
@@ -21,6 +26,8 @@
 | At most 100 messages published per call, 64 topics per session | An app whose messages answer each other would otherwise hang the server |
 | Patches are steps over the HTML text, not the DOM | The browser rebuilds the same string, then morphs as for a full render. Paths into the DOM would break wherever the HTML parser adds or merges nodes |
 | The diff is ours, not `pkg/diff` | `pkg/diff` exports C symbols, so every app would have to grant it FFI |
+| An app matches paths in `visit`, with `Url.at` | A page is part of the model, as in Elm. A route table would need a second way to say what a page is |
+| `visit` also runs for the first page | One place decides which pages exist, for links, the back button and direct visits |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
 | `Runtime` is one operation on plain data | Services can't be generic in Blood, so types are erased at this line |
@@ -52,7 +59,8 @@ effects, and the engine (or later `server.blood`, for effects that need I/O) car
 
 ## Known limits of 0.1
 
-- One page per app, at `/`. State is lost on restart, and the page reloads into a new session.
+- State is lost on restart, and the page reloads into a new session, at the same address.
+- The scroll position is not restored when going back.
 - `update` can't reach services such as a database: that needs a new kind of effect. It runs on the
   server's only thread, so publishing to a topic renders every subscriber before the next request.
 - A topic keeps no history: a session only hears what is published after it subscribed.

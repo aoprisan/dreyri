@@ -4,6 +4,7 @@ namespace dreyri
 /// A page whose state lives on the server. One value exists per open tab, and starts from its
 /// `std.Default` (derive it, or write the impl when a page starts with data).
 pub trait Live<Msg> {
+    /// The title of the page the tab is on.
     fn title(m: Self) -> str
     /// CSS for the page, sent once with the first render. It is written as is, so never build it
     /// from user input.
@@ -14,6 +15,10 @@ pub trait Live<Msg> {
     fn view(m: Self, mut v: View<Msg>)
     /// Runs once, before the first render. The place to subscribe to topics.
     fn start(mut _m: Self, mut _fx: Effects<Msg>) {}
+    /// Goes to a page: after `start`, and each time the tab follows a `View.link` or goes back. Answer
+    /// whether the page exists, and change nothing when it doesn't. An app has one page unless it
+    /// writes this.
+    fn visit(mut _m: Self, url: Url, mut _fx: Effects<Msg>) -> bool { url.path == "/" }
     /// Runs about once a second. Return `true` to render again: this is server push.
     fn tick(mut _m: Self, mut _fx: Effects<Msg>) -> bool { false }
 }
@@ -27,10 +32,7 @@ pub struct Field { pub name: str, pub value: str }
 pub struct Input { pub fields: Vec<Field> = [] }
 
 /// The first field called `name`, or `""`.
-pub fn Input.get(i: Input, name: str) -> str {
-    for f in i.fields { if f.name == name { return f.value.clone() } }
-    ""
-}
+pub fn Input.get(i: Input, name: str) -> str { first(i.fields, name) }
 
 /// What the browser posts: `msg` is the JSON text the view wrote.
 @derive(std.Json)
@@ -38,10 +40,13 @@ priv struct Wire { msg: str, fields: Vec<Field> }
 
 /// One step asked of the engine by the HTTP server.
 pub enum Call {
-    Open { sid: str }
+    /// `url` is a path, with its query if it has one.
+    Open { sid: str, url: str }
     Connect { sid: str }
     Leave { sid: str }
     Event { sid: str, body: str }
+    /// `body` is the path to go to.
+    Visit { sid: str, url: str }
     Tick { now_ms: u64 }
 }
 
@@ -56,6 +61,8 @@ pub enum Answer {
     Unchanged
     /// The session is unknown or expired: the browser should reload.
     Gone
+    /// The app has no page at that path.
+    NotFound
     /// The body was not a message of this app.
     Malformed
     /// `Limits.max_sessions` is reached.
@@ -78,6 +85,7 @@ pub struct Limits {
 priv struct Session<M> {
     model: M
     topics: Vec<str> = []
+    title: str
     html: str
     version: u64 = 0
     streams: u64 = 0
@@ -111,23 +119,25 @@ priv fn render<M: Live<Msg>, Msg>(m: M) -> str {
 /// lock can't be taken in here, because Blood 0.0.19 refuses it in a generic function.
 pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
-        .Open(sid) => {
+        .Open { sid, url } => {
             if s.sessions.len() >= s.limits.max_sessions { return .Full }
             let model: M = std.Default.default()
+            let .Some(at) = Url.parse(url) else { return .NotFound }
             let fx: Effects<Msg> = Effects {}
             Live.start(mut model, mut fx)
+            if !Live.visit(mut model, at, mut fx) { return .NotFound }
             let i = s.sessions.len()
-            s.sessions.insert(sid.clone(), Session { model, html: "", idle_since: s.now_ms })
+            s.sessions.insert(sid.clone(), Session { model, title: "", html: "", idle_since: s.now_ms })
             let others = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
             others.retain { u => u.sid != sid }
             let one = s.sessions.values_view()[i]
-            .Page { title: one.model.title(), style: one.model.style(), html: one.html.clone(), others }
+            .Page { title: one.title.clone(), style: one.model.style(), html: one.html.clone(), others }
         }
         .Connect(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
             let all = s.sessions.values_view_mut()
             all[i].streams += 1
-            .Latest(Update { sid: sid.clone(), version: all[i].version, change: .Full(all[i].html.clone()) })
+            .Latest(Update { sid: sid.clone(), version: all[i].version, title: .Some(all[i].title.clone()), change: .Full(all[i].html.clone()) })
         }
         .Leave(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
@@ -145,6 +155,14 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M
             let fx: Effects<Msg> = Effects {}
             let all = s.sessions.values_view_mut()
             Live.update(mut all[i].model, msg, input, mut fx)
+            .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
+        }
+        .Visit { sid, url } => {
+            let i = s.sessions.index_of_opt(sid) ?? return .Gone
+            let .Some(at) = Url.parse(url) else { return .NotFound }
+            let all = s.sessions.values_view_mut()
+            let fx: Effects<Msg> = Effects {}
+            if !Live.visit(mut all[i].model, at, mut fx) { return .NotFound }
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
         .Tick(now_ms) => {
@@ -171,7 +189,7 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M
 }
 
 /// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.
-/// Answers with an update for each whose HTML is different.
+/// Answers with an update for each whose HTML or title is different.
 priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>) -> Vec<Update> {
     let dirty = Vec.filled<bool>(s.sessions.len(), false)
     for i in changed { dirty[i] = true }
@@ -201,12 +219,15 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone>(mut s: Store<M>, move sent: Vec<Sen
     let out: Vec<Update> = []
     for i in 0..dirty.len() {
         if !dirty[i] { continue }
+        let title = s.sessions.values_view()[i].model.title()
         let html = render<M, Msg>(s.sessions.values_view()[i].model)
         let sid = s.sessions.keys_view()[i].clone()
         let all = s.sessions.values_view_mut()
-        if html == all[i].html { continue }
+        if html == all[i].html && title == all[i].title { continue }
         all[i].version += 1
-        out.push(Update { sid, version: all[i].version, change: changes(all[i].html, html) })
+        let new_title: Option<str> = if title == all[i].title { .None } else { .Some(title.clone()) }
+        out.push(Update { sid, version: all[i].version, title: new_title, change: changes(all[i].html, html) })
+        all[i].title = title
         all[i].html = html
     }
     out

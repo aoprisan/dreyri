@@ -25,15 +25,19 @@ pub struct Update {
     pub sid: str
     /// Goes up by one with each change, so the browser notices when it has missed one.
     pub version: u64
+    /// `.None` when it is still the same.
+    pub title: Option<str> = .None
     pub change: Change
 }
 
-/// The JSON that `client.blood` reads: `{"v":1,"html":".."}` or `{"v":2,"ops":[12,-3,".."]}`.
+/// The JSON that `client.blood` reads: `{"v":1,"title":"..","html":".."}` or `{"v":2,"ops":[12,-3,".."]}`.
 pub fn Update.data(u: Update) -> str {
+    let head = "{\"v\":${u.version}"
+    if u.title is .Some(title) { head.push(",\"title\":${std.json.encode<str>(title)}") }
     match u.change {
-        .Full(html) => "{\"v\":${u.version},\"html\":${std.json.encode<str>(html)}}"
+        .Full(html) => "$head,\"html\":${std.json.encode<str>(html)}}"
         .Steps(ops) => {
-            let out = "{\"v\":${u.version},\"ops\":["
+            let out = "$head,\"ops\":["
             for i in 0..ops.len() {
                 if i > 0 { out.push(",") }
                 match ops[i] {

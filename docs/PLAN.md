@@ -22,7 +22,7 @@ The feature that makes a demo worth showing: several people on one page.
 - Benchmark on a 1,000 row list. Record bytes and time per update in DESIGN.md, before and after.
 - Done when: toggling one row of 1,000 sends under 1 KB.
 
-## 3. Pages
+## 3. Pages (done)
 - Several routes per app, path parameters, and navigation without a full reload (`pushState`).
 - The back button restores the right page.
 

@@ -53,6 +53,7 @@ just setup        # installs Blood 0.0.19 into ~/.blood
 just run counter  # http://localhost:8080
 just run todo     # http://localhost:8081
 just run chat     # http://localhost:8082, in two tabs
+just run notes    # http://localhost:8083, several pages
 just test
 ```
 

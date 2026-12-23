@@ -36,6 +36,16 @@ pub fn View.button<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], label: 
     v.buf.elem("button", all, label)
 }
 
+/// A link to another page of this app. It goes there without a reload: see `Live.visit`. Write a
+/// link to another site, or one that should reload, with `leaf("a", ..)`.
+pub fn View.link<Msg>(mut v: View<Msg>, attrs: [(str, str)], href: str, label: str) {
+    let all: Vec<(str, str)> = Vec.with_capacity(attrs.len() + 2)
+    for a in attrs { all.push(a.clone()) }
+    all.push(("href", href.clone()))
+    all.push(("data-dreyri-link", ""))
+    v.buf.elem("a", all, label)
+}
+
 /// A checkbox that sends `msg` when toggled. Its state always comes from the model.
 pub fn View.checkbox<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], checked: bool, msg: Msg) {
     let all = with_message(attrs, "data-dreyri-change", std.json.encode<Msg>(msg))

@@ -1,5 +1,5 @@
 Workspace {
-    members: ["dreyri", "examples/counter", "examples/todo", "examples/chat"]
+    members: ["dreyri", "examples/counter", "examples/todo", "examples/chat", "examples/notes"]
     toolchain: "0.0.19"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

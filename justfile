@@ -21,10 +21,12 @@ test *ARGS:
 check:
     blood check --all-errors
 
-# Lint findings in this repository only (dependencies are filtered out)
+# Lint findings in this repository only (dependencies are filtered out). Advice passes, warnings fail.
 lint:
-    @out=$(blood lint 2>&1) || { printf '%s\n' "$out"; echo "lint: failed"; exit 1; }; \
-        printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|chat|examples)' || echo "lint: clean"
+    @out=$(blood lint 2>&1); code=$?; \
+        ours=$(printf '%s\n' "$out" | grep -E '^(dreyri|counter|todo|chat|notes|examples)'); \
+        if [ $code -ne 0 ]; then printf '%s\n' "${ours:-$out}"; echo "lint: failed"; exit 1; fi; \
+        echo "${ours:-lint: clean}"
 
 # Run an example: just run counter
 run app="counter":
@@ -35,6 +37,7 @@ build:
     blood build counter.main -o bin/counter
     blood build todo.main -o bin/todo
     blood build chat.main -o bin/chat
+    blood build notes.main -o bin/notes
 
 # Browser checks (needs: pip install playwright && playwright install chromium)
 e2e: build

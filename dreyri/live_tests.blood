@@ -62,7 +62,7 @@ priv const ADD: str = r#"{"msg":"{\"Add\":{\"by\":5}}","fields":[]}"#
 
 test "the first render escapes text and carries the message" {
     provide { TApp } {
-        let .Page { html, .. } = Runtime.run(.Open("a")) else { fail_test(); return }
+        let .Page { html, .. } = Runtime.run(.Open { sid: "a", url: "/" }) else { fail_test(); return }
         assert html.contains("<p>&lt;b&gt; 0</p>")
         assert html.contains("data-dreyri-click=")
         assert !html.contains("<b>")
@@ -71,8 +71,8 @@ test "the first render escapes text and carries the message" {
 
 test "a message changes one session only" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
-        let _ = Runtime.run(.Open("b"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let html = html_for(send("a", ADD), "a")
         assert html.contains("&lt;b&gt; 5")
         assert html_of("b").contains("&lt;b&gt; 0")
@@ -81,7 +81,7 @@ test "a message changes one session only" {
 
 test "form fields reach update, and are escaped on the way out" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let body = std.json.encode(Wire { msg: std.json.encode<TMsg>(.Rename), fields: [Field { name: "name", value: "<script>" }] })
         let html = html_for(send("a", body), "a")
         assert html.contains("&lt;script&gt; 0")
@@ -90,14 +90,14 @@ test "form fields reach update, and are escaped on the way out" {
 
 test "no patch when nothing changed" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
         assert say("a", .Nothing) == .Updates([])
     }
 }
 
 test "hostile input is refused, not trapped" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
         for bad in ["", "{", "[]", r#"{"msg":"{\"Drop\":{}}","fields":[]}"#, r#"{"msg":"","fields":[]}"#, r#"{"msg":"{\"Add\":{\"by\":-1}}","fields":[]}"#] {
             assert send("a", bad) == .Malformed
         }
@@ -108,9 +108,9 @@ test "hostile input is refused, not trapped" {
 test "sessions are capped, and expire once their stream is gone" {
     provide { TApp } {
         let _ = Runtime.run(.Tick(1000))
-        let _ = Runtime.run(.Open("a"))
-        let _ = Runtime.run(.Open("b"))
-        assert Runtime.run(.Open("c")) == .Full
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
+        assert Runtime.run(.Open { sid: "c", url: "/" }) == .Full
         let _ = Runtime.run(.Connect("a"))
         let .Updates(first) = Runtime.run(.Tick(1200)) else { fail_test(); return }
         assert first.len() == 1 && first[0].sid == "a" && html_of("a").contains("&lt;b&gt; 10")
@@ -126,8 +126,8 @@ test "sessions are capped, and expire once their stream is gone" {
 
 test "a session opened before the first tick gets its full idle time" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
-        let _ = Runtime.run(.Open("b"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let _ = Runtime.run(.Tick(5000))
         assert Runtime.run(.Connect("a")) is .Latest(_)
         let _ = Runtime.run(.Tick(5099))
@@ -139,8 +139,8 @@ test "a session opened before the first tick gets its full idle time" {
 
 test "a published message reaches the sessions subscribed to its topic, and no others" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
-        let _ = Runtime.run(.Open("b"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let _ = say("b", .Enter)
         let sent = say("a", .Shout(7))
         assert html_for(sent, "a") == "" && html_for(sent, "b").contains("&lt;b&gt; 7")
@@ -152,8 +152,8 @@ test "a published message reaches the sessions subscribed to its topic, and no o
 
 test "a session never receives a topic it left" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
-        let _ = Runtime.run(.Open("b"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let _ = say("b", .Enter)
         let _ = say("b", .Enter)
         let _ = say("b", .Exit)
@@ -164,7 +164,7 @@ test "a session never receives a topic it left" {
 
 test "messages that answer each other forever are cut off" {
     provide { TApp } {
-        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = say("a", .Enter)
         let sent = html_for(say("a", .Echo), "a")
         assert sent.contains("&lt;b&gt; ${MAX_PUBLISHED + 1}")
@@ -199,14 +199,61 @@ priv layer JApp: Runtime {
 
 test "start and tick can publish too" {
     provide { JApp } {
-        let .Page { html, others, .. } = Runtime.run(.Open("a")) else { fail_test(); return }
+        let .Page { html, others, .. } = Runtime.run(.Open { sid: "a", url: "/" }) else { fail_test(); return }
         assert html == "<p>heard 1</p>" && others.len() == 0
-        let .Page { others: second, .. } = Runtime.run(.Open("b")) else { fail_test(); return }
+        let .Page { others: second, .. } = Runtime.run(.Open { sid: "b", url: "/" }) else { fail_test(); return }
         assert second.len() == 1 && second[0].sid == "a" && html_of("a") == "<p>heard 2</p>"
         let _ = Runtime.run(.Connect("a"))
         let ticked = Runtime.run(.Tick(1000))
         assert html_for(ticked, "a") == "<p>heard 102</p>" && html_for(ticked, "b") == "<p>heard 101</p>"
         assert Runtime.run(.Tick(2000)) == .Updates([])
+    }
+}
+
+/// Two pages: `/` and `/n/{n}`.
+@derive(Default, Copy)
+priv struct Site { n: u64 }
+
+impl Live<TMsg> for Site {
+    fn title(m: Site) -> str { "page ${m.n}" }
+    fn visit(mut m: Site, url: Url, mut _fx: Effects<TMsg>) -> bool {
+        if url.path == "/" { m.n = 0; return true }
+        let .Some(p) = url.at("/n/{n}") else { return false }
+        m.n = std.num.parse_u64(p.get("n")) ?? return false
+        true
+    }
+    fn update(mut _m: Site, _msg: TMsg, _input: Input, mut _fx: Effects<TMsg>) {}
+    fn view(_m: Site, mut v: View<TMsg>) { v.link([], "/n/1?a=1&b=2", "one") }
+}
+
+priv layer SApp: Runtime {
+    let store: std.sync.Mutex<Store<Site>> = Store.new<Site>()
+    fn run(call: Call) -> Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Site, TMsg>(mut s, call) }) }
+}
+
+test "a session opens on the page it asked for, and visits others" {
+    provide { SApp } {
+        let .Page { title, html, .. } = Runtime.run(.Open { sid: "a", url: "/n/7?x=y" }) else { fail_test(); return }
+        assert title == "page 7"
+        assert html == "<a href=\"/n/1?a=1&amp;b=2\" data-dreyri-link=\"\">one</a>"
+        // The HTML is the same on both pages, so this is an update only because of the title.
+        let .Updates(all) = Runtime.run(.Visit { sid: "a", url: "/n/8" }) else { fail_test(); return }
+        assert all.len() == 1 && all[0].title == .Some("page 8")
+        assert Runtime.run(.Visit { sid: "a", url: "/n/8" }) == .Updates([])
+    }
+}
+
+test "pages that don't exist are refused, and leave the session where it was" {
+    provide { SApp } {
+        assert Runtime.run(.Open { sid: "a", url: "/nope" }) == .NotFound
+        assert Runtime.run(.Connect("a")) == .Gone
+        let _ = Runtime.run(.Open { sid: "a", url: "/n/7" })
+        for bad in ["", "n/1", "https://example.com/n/1", "/n/", "/n/%", "/n/%zz", "/n/-1", "/n/1/2", "/n/99999999999999999999"] {
+            assert Runtime.run(.Visit { sid: "a", url: bad.clone() }) == .NotFound
+        }
+        assert Runtime.run(.Visit { sid: "nobody", url: "/" }) == .Gone
+        let .Latest(now) = Runtime.run(.Connect("a")) else { fail_test(); return }
+        assert now.title == .Some("page 7")
     }
 }
 

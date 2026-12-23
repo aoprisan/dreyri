@@ -24,6 +24,21 @@ test "the page opens a session that messages can reach" {
     }
 }
 
+test "pages answer with the status of their path" {
+    provide { std.sys.Random.Fixed, SApp, http.SseHub.None, Server } {
+        let page = http.call_exchange(http.TestReq.get("/n/7?x=1"))
+        assert page.status == 200
+        let html = std.text.from_utf8_slice(page.body) ?? ""
+        assert html.contains("<title>page 7</title>")
+        assert http.call_exchange(http.TestReq.get("/n/x")).status == 404
+        assert http.call_exchange(http.TestReq.get("/_dreyri/nope")).status == 404
+        let sid = sid_of(html)
+        assert http.call_exchange(http.TestReq.post("/_dreyri/visit").header("X-Dreyri-Session", sid).body_text("/n/8")).status == 204
+        assert http.call_exchange(http.TestReq.post("/_dreyri/visit").header("X-Dreyri-Session", sid).body_text("/nope")).status == 404
+        assert http.call_exchange(http.TestReq.post("/_dreyri/visit").body_text("/n/8")).status == 410
+    }
+}
+
 test "a message without a known session is refused" {
     provide { std.sys.Random.Fixed, TApp, http.SseHub.None, Server } {
         assert http.call_exchange(http.TestReq.post("/_dreyri/event").body_text(ADD)).status == 410

@@ -27,11 +27,12 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 | `dreyri/live.blood` | `Live` trait, `Runtime` service, sessions, `run` (the engine: no I/O) |
 | `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish), as data |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
+| `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
 | `dreyri/diff.blood` | `changes`: a patch from the old HTML to the new, and its JSON |
 | `dreyri/bench.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
-| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics) |
+| `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages) |
 | `e2e/e2e.py` | Playwright checks against the built examples |
 
 ## Rules

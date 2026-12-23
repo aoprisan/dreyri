@@ -1,0 +1,28 @@
+namespace dreyri
+
+priv fn param(path: str, pattern: str, name: str) -> Option<str> {
+    let .Some(url) = Url.parse(path) else { return .None }
+    let .Some(p) = url.at(pattern) else { return .None }
+    .Some(p.get(name))
+}
+
+test "a pattern fits whole paths, and names their parts" {
+    assert param("/notes/7", "/notes/{id}", "id") == .Some("7")
+    assert param("/notes/a%20b%2Fc", "/notes/{id}", "id") == .Some("a b/c")
+    assert param("/ann/notes/7?x=1", "/{who}/notes/{id}", "who") == .Some("ann")
+    assert param("/", "/", "id") == .Some("")
+    for path in ["/notes", "/notes/", "/notes/7/", "/notes/7/edit", "//7", "/Notes/7"] { assert param(path, "/notes/{id}", "id") == .None }
+}
+
+test "broken escapes match nothing, and don't trap" {
+    for path in ["/notes/%", "/notes/%2", "/notes/%zz", "/notes/%ff", "/notes/a%"] { assert param(path, "/notes/{id}", "id") == .None }
+    assert Url.parse("") == .None
+    assert Url.parse("https://example.com/") == .None
+}
+
+test "query values are decoded" {
+    let url = Url.parse("/find?q=a+b%26c&q=second&empty") ?? Url { path: "" }
+    assert url.path == "/find"
+    assert url.get("q") == "a b&c"
+    assert url.get("nope") == ""
+}
