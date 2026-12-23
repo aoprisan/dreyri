@@ -83,6 +83,7 @@ priv struct Session<M> {
 /// Every open session of one app.
 pub struct Store<M> {
     priv sessions: Map<str, Session<M>>
+    /// The time of the last tick, or 0 before the first one.
     priv now_ms: u64 = 0
     priv limits: Limits
 }
@@ -138,6 +139,11 @@ pub fn run<M: Live<Msg> + std.Default, Msg: std.Json>(mut s: Store<M>, call: Cal
             refresh<M, Msg>(mut all[i])
         }
         .Tick(now_ms) => {
+            // Sessions opened before the first tick were stamped 0: their idle time starts now.
+            if s.now_ms == 0 {
+                let all = s.sessions.values_view_mut()
+                for i in 0..all.len() { all[i].idle_since = now_ms }
+            }
             s.now_ms = now_ms
             let idle_ms = s.limits.idle_ms
             s.sessions.retain { _, one => one.streams > 0 || now_ms - one.idle_since < idle_ms }

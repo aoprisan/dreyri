@@ -96,4 +96,17 @@ test "sessions are capped, and expire once their stream is gone" {
     }
 }
 
+test "a session opened before the first tick gets its full idle time" {
+    provide { TApp } {
+        let _ = Runtime.run(.Open("a"))
+        let _ = Runtime.run(.Open("b"))
+        let _ = Runtime.run(.Tick(5000))
+        assert Runtime.run(.Connect("a")) is .Patch(_)
+        let _ = Runtime.run(.Tick(5099))
+        assert send("b", ADD) is .Patch(_)
+        let _ = Runtime.run(.Tick(5100))
+        assert send("b", ADD) == .Gone
+    }
+}
+
 priv fn fail_test() { assert false }
