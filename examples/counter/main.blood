@@ -30,13 +30,11 @@ impl dreyri.Live<Msg> for Counter {
     fn tick(mut m: Counter, mut _fx: dreyri.Effects<Msg>) -> bool { m.seconds += 1; true }
 }
 
-priv layer App: dreyri.Runtime {
-    let store: std.sync.Mutex<dreyri.Store<Counter>> = dreyri.Store.new<Counter>()
-    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Counter, Msg>(mut s, call) }) }
-}
+@derive(dreyri.App, Copy)
+priv struct App { model: Counter, msg: Msg }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, App } {
+    provide { std.sys.Host, App.Live(dreyri.Store.new<Counter>()) } {
         std.sys.Stdio.eprintln("http://localhost:8080")
         dreyri.serve(8080)?
     }

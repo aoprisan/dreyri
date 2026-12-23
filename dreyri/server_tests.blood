@@ -9,7 +9,7 @@ priv fn sid_of(html: str) -> str {
 }
 
 test "the page opens a session that messages can reach" {
-    provide { std.sys.Random.Fixed, TApp, http.SseHub.None, Server } {
+    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server } {
         let page = http.call_exchange(http.TestReq.get("/"))
         assert page.status == 200
         assert page.header("Cache-Control") == .Some("no-store")
@@ -25,7 +25,7 @@ test "the page opens a session that messages can reach" {
 }
 
 test "pages answer with the status of their path" {
-    provide { std.sys.Random.Fixed, SApp, http.SseHub.None, Server } {
+    provide { std.sys.Random.Fixed, SApp.Live(Store.new<Site>()), http.SseHub.None, Server } {
         let page = http.call_exchange(http.TestReq.get("/n/7?x=1"))
         assert page.status == 200
         let html = std.text.from_utf8_slice(page.body) ?? ""
@@ -40,7 +40,7 @@ test "pages answer with the status of their path" {
 }
 
 test "a message without a known session is refused" {
-    provide { std.sys.Random.Fixed, TApp, http.SseHub.None, Server } {
+    provide { std.sys.Random.Fixed, TApp.Live(small()), http.SseHub.None, Server } {
         assert http.call_exchange(http.TestReq.post("/_dreyri/event").body_text(ADD)).status == 410
         assert http.call_exchange(http.TestReq.get("/_dreyri/stream?sid=nobody")).status == 410
         assert http.call_exchange(http.TestReq.get("/_dreyri/event")).status == 405

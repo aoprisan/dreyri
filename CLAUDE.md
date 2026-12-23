@@ -25,6 +25,7 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 | File | Holds |
 |---|---|
 | `dreyri/live.blood` | `Live` trait, `Runtime` service, sessions, `run` (the engine: no I/O) |
+| `dreyri/app.blood` | `@derive(dreyri.App)`: writes the `Runtime` layer of an app |
 | `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish), as data |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
@@ -48,9 +49,12 @@ The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own com
 
 ## Compiler limits met so far (0.0.19)
 
-- `layer X<T>` does not parse. That is why each app writes a small `Runtime` layer.
+- `layer X<T>` does not parse. That is why each app derives its own `Runtime` layer.
 - A generic function that calls trait methods can't be called inside `Mutex.with` from another
-  generic function (`block_expand`). The lock is taken in the app's concrete layer.
+  generic function (`block_expand`). `step` takes the store out of the lock instead.
+- A derive plan can't contain a closure, and a derived layer can't have `let` steps.
+- A layer derived on a `priv` struct is only visible in that file. Elsewhere it is `malformed`, not
+  unknown.
 - `M.init()` on a type parameter is not built (`not_built_yet`). Use `let m: M = std.Default.default()`.
 - A layer's `let` step can't call a function with default parameters (`layer_step`).
 - `Map.with_value_mut` keeps its captures borrowed. Use `values_view_mut()[i]`.

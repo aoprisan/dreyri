@@ -26,7 +26,7 @@ The feature that makes a demo worth showing: several people on one page.
 - Several routes per app, path parameters, and navigation without a full reload (`pushState`).
 - The back button restores the right page.
 
-## 4. Less wiring
+## 4. Less wiring (done)
 - `@derive(dreyri.App)` that writes the `Runtime` layer. See how `pkg/http/app/derive_api.blood` does it.
 - If user packages can't define derivers cleanly, provide `just new NAME` from a template instead.
 

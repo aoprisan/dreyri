@@ -1,0 +1,51 @@
+/// `@derive(dreyri.App)`: writes the layer that connects an app's model to the server.
+namespace dreyri
+
+/// Derive on a struct that names the two types of an app:
+///
+///     @derive(dreyri.App)
+///     priv struct App { model: Counter, msg: Msg }
+///
+/// It writes `layer App.Live(move store: std.sync.Mutex<dreyri.Store<Counter>>): dreyri.Runtime`.
+@deriver(derive_app, outputs: ["layer {T}.Live"], uses: [Runtime, Store, step, std.Option, std.sync.Mutex])
+pub trait App {}
+
+pub fn derive_app(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { app_plan(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+priv fn app_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let model: Option<std.meta.Ty> = .None
+    let msg: Option<std.meta.Ty> = .None
+    if info.shape is .Struct { fields, .. } {
+        for f in fields {
+            if f.name == "model" { model = .Some(f.ty) }
+            else if f.name == "msg" { msg = .Some(f.ty) }
+            else { fail std.meta.Refused { field: f.name.clone(), reason: "dreyri.App takes a struct with only the fields `model` and `msg`" } }
+        }
+    }
+    let .Some(m) = model else { fail std.meta.Refused { field: "", reason: "dreyri.App needs a field `model` of the type that implements dreyri.Live" } }
+    let .Some(g) = msg else { fail std.meta.Refused { field: "", reason: "dreyri.App needs a field `msg` of the app's message type" } }
+
+    let b = std.meta.builder(s)
+    let store = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "dreyri.Store")?, args: [m] })
+    let option = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "std.Option")?, args: [store] })
+    let mutex = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "std.sync.Mutex")?, args: [option] })
+    let lock = std.meta.local(mut b, "store")
+    let call = std.meta.local(mut b, "call")
+    let body = std.meta.push_expr(mut b, .Call {
+        callee: std.meta.declared_use(s, "dreyri.step")?
+        type_args: [m, g]
+        has_member: false
+        member: ""
+        args: [std.meta.read_arg(lock), std.meta.read_arg(call)]
+    })
+    std.meta.items(b, [.Layer {
+        name: "${info.name}.Live"
+        params: [std.meta.ParamSig { name: "store", ty: mutex, convention: .Move, attrs: [], refined: .None }]
+        needs: []
+        ops: [std.meta.ImplFn { name: "run", overflow: .Default, body }]
+        target: .Some(std.meta.declared_use(s, "dreyri.Runtime")?)
+    }])
+}

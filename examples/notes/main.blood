@@ -112,13 +112,11 @@ impl dreyri.Live<Msg> for Notes {
     }
 }
 
-priv layer App: dreyri.Runtime {
-    let store: std.sync.Mutex<dreyri.Store<Notes>> = dreyri.Store.new<Notes>()
-    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Notes, Msg>(mut s, call) }) }
-}
+@derive(dreyri.App)
+priv struct App { model: Notes, msg: Msg }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, App } {
+    provide { std.sys.Host, App.Live(dreyri.Store.new<Notes>()) } {
         std.sys.Stdio.eprintln("http://localhost:8083")
         dreyri.serve(8083)?
     }

@@ -69,13 +69,11 @@ impl dreyri.Live<Msg> for Todo {
     }
 }
 
-priv layer App: dreyri.Runtime {
-    let store: std.sync.Mutex<dreyri.Store<Todo>> = dreyri.Store.new<Todo>()
-    fn run(call: dreyri.Call) -> dreyri.Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Todo, Msg>(mut s, call) }) }
-}
+@derive(dreyri.App)
+priv struct App { model: Todo, msg: Msg }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, App } {
+    provide { std.sys.Host, App.Live(dreyri.Store.new<Todo>()) } {
         std.sys.Stdio.eprintln("http://localhost:8081")
         dreyri.serve(8081)?
     }

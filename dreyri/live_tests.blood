@@ -35,12 +35,12 @@ impl Live<TMsg> for T {
     fn tick(mut m: T, mut _fx: Effects<TMsg>) -> bool { m.n += 10; true }
 }
 
-priv layer TApp: Runtime {
-    let store: std.sync.Mutex<Store<T>> = Store.with_limits<T>(Limits { max_sessions: 2, idle_ms: 100 })
-    fn run(call: Call) -> Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<T, TMsg>(mut s, call) }) }
-}
+@derive(App)
+pub struct TApp { model: T, msg: TMsg }
 
 priv fn send(sid: str, body: str) -> Answer needs { Runtime } { Runtime.run(.Event { sid: sid.clone(), body: body.clone() }) }
+
+priv fn small() -> std.sync.Mutex<Option<Store<T>>> { Store.with_limits<T>(Limits { max_sessions: 2, idle_ms: 100 }) }
 
 /// `msg` posted by `sid`, as the browser would.
 priv fn say(sid: str, msg: TMsg) -> Answer needs { Runtime } { send(sid, std.json.encode(Wire { msg: std.json.encode<TMsg>(msg), fields: [] })) }
@@ -61,7 +61,7 @@ priv fn html_of(sid: str) -> str needs { Runtime } {
 priv const ADD: str = r#"{"msg":"{\"Add\":{\"by\":5}}","fields":[]}"#
 
 test "the first render escapes text and carries the message" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let .Page { html, .. } = Runtime.run(.Open { sid: "a", url: "/" }) else { fail_test(); return }
         assert html.contains("<p>&lt;b&gt; 0</p>")
         assert html.contains("data-dreyri-click=")
@@ -70,7 +70,7 @@ test "the first render escapes text and carries the message" {
 }
 
 test "a message changes one session only" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let html = html_for(send("a", ADD), "a")
@@ -80,7 +80,7 @@ test "a message changes one session only" {
 }
 
 test "form fields reach update, and are escaped on the way out" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let body = std.json.encode(Wire { msg: std.json.encode<TMsg>(.Rename), fields: [Field { name: "name", value: "<script>" }] })
         let html = html_for(send("a", body), "a")
@@ -89,14 +89,14 @@ test "form fields reach update, and are escaped on the way out" {
 }
 
 test "no patch when nothing changed" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         assert say("a", .Nothing) == .Updates([])
     }
 }
 
 test "hostile input is refused, not trapped" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         for bad in ["", "{", "[]", r#"{"msg":"{\"Drop\":{}}","fields":[]}"#, r#"{"msg":"","fields":[]}"#, r#"{"msg":"{\"Add\":{\"by\":-1}}","fields":[]}"#] {
             assert send("a", bad) == .Malformed
@@ -106,7 +106,7 @@ test "hostile input is refused, not trapped" {
 }
 
 test "sessions are capped, and expire once their stream is gone" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Tick(1000))
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = Runtime.run(.Open { sid: "b", url: "/" })
@@ -125,7 +125,7 @@ test "sessions are capped, and expire once their stream is gone" {
 }
 
 test "a session opened before the first tick gets its full idle time" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let _ = Runtime.run(.Tick(5000))
@@ -138,7 +138,7 @@ test "a session opened before the first tick gets its full idle time" {
 }
 
 test "a published message reaches the sessions subscribed to its topic, and no others" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let _ = say("b", .Enter)
@@ -151,7 +151,7 @@ test "a published message reaches the sessions subscribed to its topic, and no o
 }
 
 test "a session never receives a topic it left" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = Runtime.run(.Open { sid: "b", url: "/" })
         let _ = say("b", .Enter)
@@ -163,7 +163,7 @@ test "a session never receives a topic it left" {
 }
 
 test "messages that answer each other forever are cut off" {
-    provide { TApp } {
+    provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
         let _ = say("a", .Enter)
         let sent = html_for(say("a", .Echo), "a")
@@ -192,13 +192,11 @@ impl Live<TMsg> for Joiner {
     }
 }
 
-priv layer JApp: Runtime {
-    let store: std.sync.Mutex<Store<Joiner>> = Store.new<Joiner>()
-    fn run(call: Call) -> Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Joiner, TMsg>(mut s, call) }) }
-}
+@derive(App, Copy)
+priv struct JApp { model: Joiner, msg: TMsg }
 
 test "start and tick can publish too" {
-    provide { JApp } {
+    provide { JApp.Live(Store.new<Joiner>()) } {
         let .Page { html, others, .. } = Runtime.run(.Open { sid: "a", url: "/" }) else { fail_test(); return }
         assert html == "<p>heard 1</p>" && others.len() == 0
         let .Page { others: second, .. } = Runtime.run(.Open { sid: "b", url: "/" }) else { fail_test(); return }
@@ -226,13 +224,11 @@ impl Live<TMsg> for Site {
     fn view(_m: Site, mut v: View<TMsg>) { v.link([], "/n/1?a=1&b=2", "one") }
 }
 
-priv layer SApp: Runtime {
-    let store: std.sync.Mutex<Store<Site>> = Store.new<Site>()
-    fn run(call: Call) -> Answer { std.sync.Mutex.with(store, { mut s => dreyri.run<Site, TMsg>(mut s, call) }) }
-}
+@derive(App, Copy)
+pub struct SApp { model: Site, msg: TMsg }
 
 test "a session opens on the page it asked for, and visits others" {
-    provide { SApp } {
+    provide { SApp.Live(Store.new<Site>()) } {
         let .Page { title, html, .. } = Runtime.run(.Open { sid: "a", url: "/n/7?x=y" }) else { fail_test(); return }
         assert title == "page 7"
         assert html == "<a href=\"/n/1?a=1&amp;b=2\" data-dreyri-link=\"\">one</a>"
@@ -244,7 +240,7 @@ test "a session opens on the page it asked for, and visits others" {
 }
 
 test "pages that don't exist are refused, and leave the session where it was" {
-    provide { SApp } {
+    provide { SApp.Live(Store.new<Site>()) } {
         assert Runtime.run(.Open { sid: "a", url: "/nope" }) == .NotFound
         assert Runtime.run(.Connect("a")) == .Gone
         let _ = Runtime.run(.Open { sid: "a", url: "/n/7" })

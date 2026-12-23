@@ -31,6 +31,8 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
 | `Runtime` is one operation on plain data | Services can't be generic in Blood, so types are erased at this line |
+| `@derive(dreyri.App)` writes the `Runtime` layer, on a struct that names the model and the message | A deriver only sees types through the fields of its target. The store is a parameter because a derived layer can't have state of its own |
+| The store leaves its lock for the length of a call | A derived layer can't contain a closure, and Blood refuses `run` inside `Mutex.with` in a generic function. One thread serves all requests, so no call can find the store missing. That has to change before the server gets a second thread |
 | Messages travel as JSON of the `Msg` type | `@derive(std.Json)` validates shape for free. Clients can still send any valid `Msg` |
 | Session id in a header on POST | Another site can't send it without a CORS preflight, which is never granted |
 | Sessions with no stream are dropped after 30 s | A phone can lose its signal briefly and resume |

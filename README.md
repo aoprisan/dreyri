@@ -32,15 +32,11 @@ impl dreyri.Live<Msg> for Counter {
     }
 }
 
-priv layer App: dreyri.Runtime {
-    let store: std.sync.Mutex<dreyri.Store<Counter>> = dreyri.Store.new<Counter>()
-    fn run(call: dreyri.Call) -> dreyri.Answer {
-        std.sync.Mutex.with(store, { mut s => dreyri.run<Counter, Msg>(mut s, call) })
-    }
-}
+@derive(dreyri.App)
+priv struct App { model: Counter, msg: Msg }
 
 pub fn main() fails { std.sys.IoError, http.RouteConflict } {
-    provide { std.sys.Host, App } { dreyri.serve(8080)? }
+    provide { std.sys.Host, App.Live(dreyri.Store.new<Counter>()) } { dreyri.serve(8080)? }
 }
 ```
 

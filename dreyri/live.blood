@@ -69,8 +69,7 @@ pub enum Answer {
     Full
 }
 
-/// The app as the HTTP server sees it. Blood 0.0.19 has no generic layers, so each app writes
-/// this one-method layer by hand (see the examples).
+/// The app as the HTTP server sees it. `@derive(dreyri.App)` writes the layer.
 pub service Runtime {
     fn run(call: Call) -> Answer
 }
@@ -101,10 +100,10 @@ pub struct Store<M> {
 }
 
 /// An empty store with the default `Limits`.
-pub fn Store.new<M: std.Portable>() -> std.sync.Mutex<Store<M>> { Store.with_limits<M>(Limits {}) }
+pub fn Store.new<M: std.Portable>() -> std.sync.Mutex<Option<Store<M>>> { Store.with_limits<M>(Limits {}) }
 
-pub fn Store.with_limits<M: std.Portable>(limits: Limits) -> std.sync.Mutex<Store<M>> {
-    std.sync.Mutex.new(Store<M> { sessions: Map.new(), limits })
+pub fn Store.with_limits<M: std.Portable>(limits: Limits) -> std.sync.Mutex<Option<Store<M>>> {
+    std.sync.Mutex.new(Option.Some(Store<M> { sessions: Map.new(), limits }))
 }
 
 pub fn Store.len<M>(s: Store<M>) -> u64 { s.sessions.len() }
@@ -115,9 +114,24 @@ priv fn render<M: Live<Msg>, Msg>(m: M) -> str {
     v.finish()
 }
 
-/// Runs one step. An app's `Runtime` layer forwards to this while it holds the store's lock: the
-/// lock can't be taken in here, because Blood 0.0.19 refuses it in a generic function.
-pub fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
+/// Runs one call against the store in `held`: the body of the layer that `@derive(dreyri.App)` writes.
+///
+/// Blood 0.0.19 refuses to run an app's functions inside `Mutex.with` here, so the store is taken out
+/// for the length of the call. The server has one thread, so nobody finds it missing.
+pub fn step<M: Live<Msg> + std.Default + std.Portable + std.Storable, Msg: std.Json + std.Clone>(held: std.sync.Mutex<Option<Store<M>>>, call: Call) -> Answer {
+    let .Some(s) = std.sync.Mutex.with(held, { mut o => std.mem.replace(mut o, .None) }) else { return .Full }
+    let answer = run<M, Msg>(mut s, call)
+    // A closure can't move what it captures, but it can empty another lock.
+    let hand = std.sync.Mutex.new(Option.Some(move s))
+    std.sync.Mutex.with(held, { mut o =>
+        let back = std.sync.Mutex.with(hand, { mut h => std.mem.replace(mut h, .None) })
+        let _ = std.mem.replace(mut o, move back)
+    })
+    let _ = std.sync.Mutex.into_inner(move hand)
+    answer
+}
+
+priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
         .Open { sid, url } => {
             if s.sessions.len() >= s.limits.max_sessions { return .Full }
