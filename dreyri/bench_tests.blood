@@ -1,4 +1,5 @@
 /// `blood bench -k dreyri`: what one update of a 1,000 row list costs.
+/// Named `_tests` so that it stays out of apps: they would refuse to build without a grant for its clock.
 namespace dreyri
 
 /// A to-do list as `examples/todo` renders it, with row `done` ticked.

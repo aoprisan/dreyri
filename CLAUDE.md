@@ -31,7 +31,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
 | `dreyri/diff.blood` | `changes`: a patch from the old HTML to the new, and its JSON |
-| `dreyri/bench.blood` | `blood bench -k dreyri`: what one update costs |
+| `dreyri/bench_tests.blood` | `blood bench -k dreyri`: what one update costs |
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
 | `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type) |
@@ -65,6 +65,8 @@ change what `run` does with input. `just gate` must pass before every commit.
   method that takes a closure on `all[i].field` fails too (`block_expand`): pass the field to a function.
 - `[str]` constants don't check (`view_escapes`). Return a `Vec<str>` from a function.
 - `http.Form.parse` and `Mutex` don't run on the VM, so a test that uses them can't be fuzzed.
+- A `bench fn` in a file that a dependent app compiles needs a machine grant there. Files named
+  `*_tests.blood` stay out of dependents.
 - `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
 
 Add to this list when you hit a new one.

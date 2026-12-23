@@ -45,7 +45,7 @@ pub enum Call {
     Connect { sid: str }
     Leave { sid: str }
     Event { sid: str, body: str }
-    /// `body` is the path to go to.
+    /// `url` is the path to go to.
     Visit { sid: str, url: str }
     Tick { now_ms: u64 }
 }
