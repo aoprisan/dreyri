@@ -42,7 +42,8 @@ pub const CLIENT_JS: str = r##"(() => {
 
   // One request at a time, so messages arrive in the order they were made.
   let queue = Promise.resolve();
-  function send(msg, fields) {
+  // `failed` runs when the message was not accepted.
+  function send(msg, fields, failed) {
     queue = queue.then(async () => {
       const r = await fetch("/_dreyri/event", {
         method: "POST",
@@ -50,7 +51,11 @@ pub const CLIENT_JS: str = r##"(() => {
         body: JSON.stringify({ msg, fields }),
       });
       if (r.status === 410) location.reload();
-    }).catch((e) => console.error("dreyri: message not delivered", e));
+      else if (!r.ok) throw new Error("status " + r.status);
+    }).catch((e) => {
+      console.error("dreyri: message not delivered", e);
+      if (failed) failed();
+    });
   }
 
   document.addEventListener("click", (e) => {
@@ -66,7 +71,12 @@ pub const CLIENT_JS: str = r##"(() => {
     if (!el) return;
     e.preventDefault();
     const fields = [...new FormData(el)].filter(([, v]) => typeof v === "string").map(([name, value]) => ({ name, value }));
-    send(el.dataset.dreyriSubmit, fields);
+    // The form is cleared at once. If the message fails, text comes back into inputs still untouched.
+    const typed = [...el.elements].filter((i) => i.type !== "file" && "defaultValue" in i && i.value !== i.defaultValue)
+      .map((i) => [i, i.value]);
+    send(el.dataset.dreyriSubmit, fields, () => {
+      for (const [i, value] of typed) if (i.value === i.defaultValue) i.value = value;
+    });
     el.reset();
   });
 

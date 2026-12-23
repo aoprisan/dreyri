@@ -59,6 +59,26 @@ def main():
             expect(t.locator("li span")).to_have_text(["milk", "bread"])
             print("ok  toggle, filter and remove keep the draft")
 
+            box = t.locator("input[name=text]")
+            for fail in (lambda r: r.abort(), lambda r: r.fulfill(status=500)):
+                t.route("**/_dreyri/event", fail)
+                add("not lost")
+                expect(box).to_have_value("not lost")
+                # What was typed since then wins over the text that failed.
+                with t.expect_request("**/_dreyri/event"):
+                    t.evaluate("""() => {
+                        const form = document.querySelector("form");
+                        form.requestSubmit();
+                        form.elements.text.value = "newer";
+                    }""")
+                t.wait_for_timeout(200)
+                expect(box).to_have_value("newer")
+                t.unroute("**/_dreyri/event")
+            add("sent again")
+            expect(t.locator("li span")).to_have_text(["milk", "bread", "sent again"])
+            expect(box).to_have_value("")
+            print("ok  a message that fails gives the form its text back")
+
             t.context.set_offline(True); t.context.set_offline(False)
             servers["todo"].kill(); servers["todo"].wait()
             expect(t.locator("#dreyri[data-online]")).to_have_count(0)
