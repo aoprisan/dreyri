@@ -93,8 +93,6 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: a browser check restarts an app with a worker, and the tab keeps its page, a click made
   meanwhile counts once, and no page waits forever. Another kills it, and finds no old state.
 
-# v0.4: more kinds of input
-
 ## 13. Files in forms (done)
 - An `input` of type `file` in a `v.form` works. `update` gets each file's name, size and path from
   `input.file("doc")`, never its content. `Work` reads or moves it.
@@ -117,6 +115,8 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - `examples/board`: scripts report with a token, and every open page shows it.
 - Done when: a browser check sees in two open tabs what was sent to the API. Others cover a slow call, too many
   calls, a call from another site, and a stop in the middle of one.
+
+# v0.4: more at a time
 
 ## 15. An API that is easy to rely on
 - Several calls at a time that read, while one connection writes. `run_api` in several threads already works,
