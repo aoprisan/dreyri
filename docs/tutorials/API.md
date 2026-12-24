@@ -235,4 +235,6 @@ test "the API wants its token" {
 ## Where to go next
 
 - [`examples/board`](../../examples/board/main.blood) adds a limit on the number of services, and a button.
+- [`examples/tickets`](../../examples/tickets/once.blood) lets a script send a write again without doing it twice, and
+  answers calls that only read on threads of their own.
 - Too many calls get a 429 or a 503: [limits, logs and proxies](../DEPLOY.md#a-rest-api).

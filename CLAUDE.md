@@ -90,7 +90,6 @@ change what `run` does with input. `just gate` must pass before every commit.
 - `std.sys.Signals.open` only protects the thread that calls it and those it starts later. Open it before
   a `fork`, or the signal ends the process.
 - `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
-
 - A closure passed to `Mutex.with` can't move what it captures: clone it, or move it through another lock.
 
 Add to this list when you hit a new one.
