@@ -2,7 +2,7 @@
 
 You'll build a page where people leave their names, and everyone who has it open sees each new one
 appear. In the end the names are kept in a database. It takes one file and no JavaScript. You need
-Blood 0.0.19: run `just setup` in this repository, or see [Blood's own instructions](https://github.com/anomalyco/blood).
+Blood 0.0.22: run `just setup` in this repository, or see [Blood's own instructions](https://github.com/anomalyco/blood).
 
 ## 1. A new project
 
@@ -323,7 +323,7 @@ priv layer Database: dreyri.Work needs { sql.Db, std.sys.Stdio } {
 
 /// Opens the database here, because `sql.Db` can't cross a `fork`, and does the jobs
 /// until the lane is closed.
-priv fn keep(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn keep(lane: dreyri.Lane) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     defer lane.abandon()
     try {
         provide { sql.sqlite.Open("guestbook.db", .{}), Database } {
@@ -362,7 +362,7 @@ Sign, stop the server, and start it again: the names are still there. They are i
 
 ```blood
 test "names come back from the database, the newest first" {
-    provide { sql.sqlite.Memory } {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script("CREATE TABLE names(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
         for name in ["Ada", "x'); DROP TABLE names; --"] { assert work_on(Msg.Save { name: name.clone() })? is .Some(.Saved) }
         let .Some(.Loaded(names)) = work_on(Msg.Load)? else { assert false; return }

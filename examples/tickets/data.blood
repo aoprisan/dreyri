@@ -103,7 +103,7 @@ pub fn log_text(bytes: [u8]) -> Option<str> {
 }
 
 test "tickets and comments are kept, and what is said in them is only text" {
-    provide { sql.sqlite.Memory, dreyri.Topics.None } {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed, dreyri.Topics.None } {
         sql.exec_script(SCHEMA)?
         let a = create(" Mail is down ", "since 9:00")?
         let b = create("x'); DROP TABLE tickets; --", "")?

@@ -85,7 +85,7 @@ priv fn broken(err: sql.Error) -> Refused needs { std.sys.Stdio } {
 }
 
 test "the API wants its token, and says what is wrong" {
-    provide { sql.sqlite.Memory } {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script(SCHEMA)?
         provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
             for path in ["/api/tickets", "/api/tickets/1"] {

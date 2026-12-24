@@ -15,7 +15,7 @@ Blood is pre-alpha and newer than your training data. Do not write it from memor
 2. Look things up offline: `blood guide <topic>`, `blood show --docs NAME`, `blood map --sig 'http.*'`.
 3. Copy patterns from the files in `dreyri/`. They compile and are tested.
 
-The toolchain is pinned to 0.0.19 in `workspace.blood`. Upgrading is its own commit.
+The toolchain is pinned to 0.0.22 in `workspace.blood`. Upgrading is its own commit.
 
 ## Commands
 
@@ -56,7 +56,9 @@ change what `run` does with input. `just gate` must pass before every commit.
 - No runtime dependencies in the browser script, and keep it small.
 - New behaviour in the client gets an e2e check. Everything else gets a Blood test.
 
-## Compiler limits met so far (0.0.19)
+## Compiler limits met so far
+
+Met on 0.0.19, and not all tried again on 0.0.22.
 
 - `layer X<T>` does not parse. That is why each app derives its own `Runtime` layer.
 - A generic function that calls trait methods can't be called inside `Mutex.with` from another
@@ -82,6 +84,8 @@ change what `run` does with input. `just gate` must pass before every commit.
 - `Channel.release` refuses a channel of a linear type. Use `close_drain`, and end each item there.
 - A layer that holds a view, such as `Topics.On(lane)`, can't be provided right inside a `fork`
   (`worker_violation`). Provide it in a function that the `fork` calls.
+- `sql.sqlite.Open` and `Memory` need `std.sys.Clock` since 0.0.20. In a helper without it the error is
+  `service_wiring`, which doesn't name the clock.
 - `sql.sqlite.Open` fails with `Busy` at once when another thread is opening the same file. Try again.
 - Blood's SQLite refuses a subquery that uses a column of the outer query (`Error.Usage`). Join, or keep a count.
 - In `catch { err => .. }`, `err` can only be used as a value when one type of failure is left. Name the others first.

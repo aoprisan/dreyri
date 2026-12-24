@@ -5,13 +5,13 @@ default:
 
 # Install the pinned Blood compiler (checksum verified) into ~/.blood
 setup:
-    curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.19/tools/install/install.sh -o /tmp/blood-install.sh
-    sh /tmp/blood-install.sh --version 0.0.19
+    curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh -o /tmp/blood-install.sh
+    sh /tmp/blood-install.sh --version 0.0.22
     blood pkg lock
 
 # Fetch Blood's own agent skill for the pinned version into .claude/skills
 skill:
-    rm -rf /tmp/blood-src && git clone -q --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git /tmp/blood-src
+    rm -rf /tmp/blood-src && git clone -q --depth 1 --branch v0.0.22 https://github.com/anomalyco/blood.git /tmp/blood-src
     mkdir -p .claude/skills && rm -rf .claude/skills/blood && cp -r /tmp/blood-src/skills/blood .claude/skills/blood
 
 # The inner loop

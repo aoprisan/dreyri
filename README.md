@@ -47,7 +47,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 Needs Linux or macOS on Apple silicon, Clang 16+, and [`just`](https://just.systems).
 
 ```sh
-just setup        # installs Blood 0.0.19 into ~/.blood
+just setup        # installs Blood 0.0.22 into ~/.blood
 just run counter  # http://localhost:8080
 just run todo     # http://localhost:8081
 just run chat     # http://localhost:8082, in two tabs

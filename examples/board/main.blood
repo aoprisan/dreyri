@@ -158,7 +158,7 @@ priv layer Database: dreyri.Work needs { sql.Db, std.sys.Stdio } {
 priv const SCHEMA: str = "CREATE TABLE IF NOT EXISTS services(name TEXT PRIMARY KEY, state TEXT NOT NULL)"
 
 /// Works for the pages until the lane is closed.
-priv fn work(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn work(lane: dreyri.Lane) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     defer lane.abandon()
     for _ in 0..TRIES {
         try {
@@ -176,7 +176,7 @@ priv fn work(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
 
 /// Answers the API until the lane is closed. It has a connection of its own: SQLite lets one of them write at a
 /// time, and the other waits for it.
-priv fn answer(lane: dreyri.Lane, token: str) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn answer(lane: dreyri.Lane, token: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     for _ in 0..TRIES {
         if answered(lane, token) { return }
         nap()
@@ -184,7 +184,7 @@ priv fn answer(lane: dreyri.Lane, token: str) needs { std.sys.Fs, std.sys.Stdio 
 }
 
 /// `false` when the database was busy.
-priv fn answered(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn answered(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     try {
         provide { sql.sqlite.Open("board.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.App } {
             sql.exec_script(SCHEMA)?
@@ -228,7 +228,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 }
 
 test "the API wants its token, and keeps the board small" {
-    provide { sql.sqlite.Memory } {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script(SCHEMA)?
         provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
             for auth in ["Bearer ", "Bearer secre", "Bearer secret2", "secret", "x"] {

@@ -43,7 +43,7 @@ priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clo
                 let res = answer_to(token, mut req)
                 // What was refused did nothing. It may go better the next time, so it is not saved.
                 if res.status < 200 || res.status > 299 { refusal = .Some(res); fail sql.Error.Usage }
-                let body = match res.body { .Empty => "", .Text(s) => s.clone(), .Bytes(b) => std.text.from_utf8_lossy(b) }
+                let body = match res.body { .Empty | .SizedEmpty(_) => "", .Text(s) => s.clone(), .Bytes(b) => std.text.from_utf8_lossy(b) }
                 let _ = sql.exec("INSERT INTO answers(id, request, status, type, body, at) VALUES(?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(asked), sql.int(res.status.to_i64()), sql.text(res.content_type), sql.text(body), sql.int(now())])?
                 res
             }

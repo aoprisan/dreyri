@@ -116,7 +116,7 @@ priv layer Database: dreyri.Work needs { sql.Db, std.sys.Stdio } {
 
 /// Opens the database here, because `sql.Db` can't cross a `fork`, and does the jobs
 /// until the lane is closed.
-priv fn keep(lane: dreyri.Lane) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn keep(lane: dreyri.Lane) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     defer lane.abandon()
     try {
         provide { sql.sqlite.Open("guestbook.db", .{}), Database } {
@@ -156,7 +156,7 @@ test "a name that could not be saved is given back" {
 }
 
 test "names come back from the database, the newest first" {
-    provide { sql.sqlite.Memory } {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script("CREATE TABLE names(id INTEGER PRIMARY KEY, name TEXT NOT NULL)")?
         for name in ["Ada", "x'); DROP TABLE names; --"] { assert work_on(Msg.Save { name: name.clone() })? is .Some(.Saved) }
         let .Some(.Loaded(names)) = work_on(Msg.Load)? else { assert false; return }

@@ -149,7 +149,7 @@ own, so a slow call never holds up a page. SQLite refuses to open a file that is
 again for a while:
 
 ```blood
-priv fn work(lane: dreyri.Lane) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn work(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     try {
         provide { sql.sqlite.Open("status.db", .{}), Database } {
             sql.exec_script(SCHEMA)?
@@ -162,7 +162,7 @@ priv fn work(lane: dreyri.Lane) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     true
 }
 
-priv fn answer(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+priv fn answer(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     try {
         provide { sql.sqlite.Open("status.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.App } {
             sql.exec_script(SCHEMA)?
@@ -218,7 +218,7 @@ The whole API runs in a test, with a database in memory and no socket:
 
 ```blood
 test "the API wants its token" {
-    provide { sql.sqlite.Memory } {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script(SCHEMA)?
         provide { dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
             assert http.call_exchange(http.TestReq.get("/api/services")).status == 401
