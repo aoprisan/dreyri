@@ -116,7 +116,7 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: a browser check sees in two open tabs what was sent to the API. Others cover a slow call, too many
   calls, a call from another site, and a stop in the middle of one.
 
-# v0.4: accounts, and more at a time
+# v0.4: accounts
 
 ## 15. What an app needs for accounts (done)
 - `Options.cookie` names a cookie, and `Live.recognise` gets it before `start`.
@@ -124,6 +124,8 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - `examples/tickets` has accounts, and there are tutorials for pages, files, an API and accounts. The gate builds
   and tests the code on their pages.
 - Done when: a browser check signs in, sees forged messages refused, and signs out in all tabs at once.
+
+# v0.5: more at a time
 
 ## 16. An API that is easy to rely on
 - Several calls at a time that read, while one connection writes. `run_api` in several threads already works,

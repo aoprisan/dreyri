@@ -3,8 +3,7 @@
 You'll build a list of notes that only people with an account can see. They sign in once per browser, and stay
 signed in over reloads and restarts.
 
-Set up a project called `diary` as in [the overview](README.md#a-new-project). This one needs dreyri **v0.4.0**,
-so write that tag into `package.blood`.
+Set up a project called `diary` as in [the overview](README.md#a-new-project).
 
 ## 1. The three rules
 
