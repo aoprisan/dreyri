@@ -408,7 +408,7 @@ test "a client can only send what the app accepts, while the server can send any
         assert html_of("b") == "<p></p>"
         assert say("a", .Rename) is .Updates(u) && u.len() == 1
         let post = Post { topic: "t", msg: std.json.encode<TMsg>(.Failed) }
-        assert Runtime.run(.Publish([post])) is .Updates(u) && u.len() == 2
+        assert Runtime.run(.Publish { posts: [post] }) is .Updates(u) && u.len() == 2
     }
 }
 

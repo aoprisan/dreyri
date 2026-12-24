@@ -1,5 +1,6 @@
 """Browser checks against the built examples. Needs: pip install playwright && playwright install chromium
 Run with `just e2e`, which builds the examples first."""
+import sqlite3
 import http.client, json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -442,6 +443,22 @@ def main():
             subprocess.run(["bin/tickets", "remove", "bob"], cwd=folder.name, check=True, executable=os.path.abspath("bin/tickets"), stderr=subprocess.DEVNULL)
             stranger.click("#state >> text=Open"); expect(stranger.locator("h1")).to_have_text("Sign in")
             print("ok  people sign in and out, in all their tabs, and nobody can say for themselves who they are")
+
+            def insist(n):
+                while (r := call(8088, "POST", "/api/tickets", {"title": f"once {n}"}, Idempotency_Key=f"k{n}", **key))[0] != 201:
+                    assert r[0] == 503 or isinstance(r[0], str), r
+                    time.sleep(0.02)
+                return r[1]
+            with ThreadPoolExecutor(8) as pool:
+                writes = [pool.submit(insist, n) for n in range(1500)]
+                for _ in range(3): time.sleep(0.2); servers["tickets"].kill(); servers["tickets"].wait(); servers["tickets"] = start("tickets", 8088, folder.name)
+                assert not writes[-1].done(), "the server was killed too late to prove anything"
+                bodies = [w.result() for w in writes]
+            assert [insist(n) for n in range(0, 1500, 50)] == bodies[::50]
+            db = sqlite3.connect(os.path.join(folder.name, "tickets.db"))
+            assert db.execute("SELECT count(*), count(DISTINCT title) FROM tickets WHERE title LIKE 'once %'").fetchone() == (1500, 1500); db.close()
+            assert call(8088, "POST", "/api/tickets", {"title": "other"}, Idempotency_Key="k1", **key)[0] == 422
+            print("ok  a write that is repeated after a crash has its effect once")
 
             # The page itself comes from port 8087, so to port 8084 it is another site.
             j.evaluate("window.same = true"); j.click("#click"); expect(j.locator("#clicks")).to_have_text("1")

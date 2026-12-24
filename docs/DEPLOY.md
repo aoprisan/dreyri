@@ -158,9 +158,13 @@ With `Options.api`, requests below that path go to the app's API: see `examples/
   (`Options.api_calls_per_address`). What is over that gets a 429 or 503 with `Retry-After`: clients should wait
   and try again.
 - A restart waits up to ten seconds for calls that run. A client whose call was cut off can't know whether it
-  had its effect, so prefer calls that can be repeated, such as `PUT /api/services/mail`.
+  had its effect, so prefer calls that can be repeated, such as `PUT /api/services/mail`. For the others,
+  `examples/tickets/once.blood` shows how an `Idempotency-Key` makes a repeat harmless.
+- If long reads hold up the writes, call `Lane.run_reads` in one or two more `fork`s, each with a connection of
+  its own. Keep one `Lane.run_api`: then writes happen in the order in which they came.
 - Browsers can't change anything through it from another site, unless you set `Options.api_other_sites`.
-- Each call that publishes renders every tab that listens: with 5,000 tabs, about 50 ms of the server's time.
+- Each call that publishes renders every tab that listens: with 5,000 tabs, about 50 ms of
+  the server's time. Other requests don't wait for all of it.
 
 ## Accounts
 

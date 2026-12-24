@@ -5,6 +5,7 @@
 /// - Forms with errors, and log files that are attached to a comment (`Input.file`)
 /// - Accounts, with a page to sign in: see `accounts.blood`
 /// - A REST API with a token for scripts (`Lane.run_api`): see `api.blood`
+/// - Writes that a script can send again without doing them twice: see `once.blood`
 /// - Tabs that carry on after a restart (`KeptApp`)
 ///
 ///     echo 'a long password' | just run tickets add ada
@@ -415,13 +416,14 @@ priv fn worked(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std
     true
 }
 
-/// The same for the API.
-priv fn answered(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+/// The same for the API: with `reads` for calls that only read, and otherwise for those that write.
+priv fn answered(lane: dreyri.Lane, token: str, reads: bool) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     try {
-        provide { sql.sqlite.Open("tickets.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.App, Door } {
+        provide { sql.sqlite.Open("tickets.db", .{}), dreyri.Topics.On(lane), Once(token.clone()), Door } {
             sql.exec_script(SCHEMA)?
             sql.exec_script(ACCOUNTS)?
-            lane.run_api() catch { err => std.sys.Stdio.eprintln("tickets: the routes of the API clash (${std.text.show(err)})") }
+            sql.exec_script(ANSWERS)?
+            try { if reads { lane.run_reads()? } else { lane.run_api()? } } catch { err => std.sys.Stdio.eprintln("tickets: the routes of the API clash (${std.text.show(err)})") }
         }
     } catch {
         sql.Error.Busy => return false
@@ -481,8 +483,13 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
                 for _ in 0..500 { if worked(lane) { break }; nap() }
             }
             defer std.tasks.Task.join_ok(move pages)
-            let api = fork { for _ in 0..500 { if answered(lane, token) { break }; nap() } }
-            defer std.tasks.Task.join_ok(move api)
+            // One that writes, so that writes happen in the order in which they came, and two that read.
+            let writer = fork { for _ in 0..500 { if answered(lane, token, false) { break }; nap() } }
+            defer std.tasks.Task.join_ok(move writer)
+            let reader = fork { for _ in 0..500 { if answered(lane, token, true) { break }; nap() } }
+            defer std.tasks.Task.join_ok(move reader)
+            let reader_2 = fork { for _ in 0..500 { if answered(lane, token, true) { break }; nap() } }
+            defer std.tasks.Task.join_ok(move reader_2)
             defer lane.close()
             std.sys.Stdio.eprintln("http://localhost:8088")
             dreyri.serve_with(8088, lane, dreyri.Options { keep: "tickets.json", uploads: "uploads-tickets", api: "/api", cookie: COOKIE.clone() })?

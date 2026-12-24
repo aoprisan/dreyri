@@ -17,6 +17,8 @@ priv linear struct Waiting { job: http.OffloadJob<http.Outcome>, req: http.Reque
 priv struct Calls {
     /// Threads in `Lane.run_api`.
     workers: u64 = 0
+    /// Threads in `Lane.run_reads`.
+    readers: u64 = 0
     /// The client's address for each call without an answer yet, by `ConnId.raw()`.
     from: Map<u64, str>
     /// When the process was asked to stop.
@@ -41,21 +43,65 @@ pub layer dreyri.Topics.On(lane: view Lane): Topics {
 /// the answer to the call. When many are published at a time, a tab carries out all of them and is rendered once.
 pub fn publish<Msg: std.Json>(topic: str, msg: Msg) needs { Topics } { Topics.publish_json(topic, std.json.encode<Msg>(msg)) }
 
+/// Keeps back what is published, for work that may still be undone, such as a transaction:
+///
+///     let held = dreyri.Held.new()
+///     provide { dreyri.Topics.Later(held) } { .. }
+///     held.send()  // Once it is certain. Otherwise `held.drop()`.
+pub struct Held { priv posts: std.sync.Mutex<Vec<Post>> }
+
+pub fn Held.new() -> Held { Held { posts: std.sync.Mutex.new<Vec<Post>>([]) } }
+
+pub fn Held.send(move held: Held) needs { Topics } {
+    let Held { posts } = move held
+    for one in std.sync.Mutex.into_inner(move posts) { Topics.publish_json(one.topic, one.msg) }
+}
+
+/// Nobody hears of it.
+pub fn Held.drop(move held: Held) {
+    let Held { posts } = move held
+    let _ = std.sync.Mutex.into_inner(move posts)
+}
+
+pub layer dreyri.Topics.Later(held: view Held): Topics {
+    fn publish_json(topic: str, json: str) {
+        std.sync.Mutex.with(held.posts, { mut all => all.push(Post { topic: topic.clone(), msg: json.clone() }) })
+    }
+}
+
 /// Answers the requests below `Options.api` with the `http.App` provided here, one at a time. Its routes have to
-/// start with that path. Call it in a `fork`; with several, as many calls run at a time, in any order. It
-/// returns when the lane is closed. Until it runs, every call gets a 503.
+/// start with that path. Call it in a `fork`. In one, the calls run in the order in which they came; in several,
+/// as many run at a time, in any order. It returns when the lane is closed. Until it runs, calls get a 503.
 pub fn Lane.run_api(lane: Lane) needs { http.App } fails { http.RouteConflict } {
     let router = http.compile_app()?
     count_worker(lane, true)
     defer count_worker(lane, false)
+    answer_all(lane, lane.calls, router)
+}
+
+/// The same for calls with `GET` and `HEAD` alone. While a thread is in here, `run_api` doesn't get them, so they
+/// don't wait for one that writes. Call it in as many forks as should read at a time, each with a database
+/// connection of its own.
+pub fn Lane.run_reads(lane: Lane) needs { http.App } fails { http.RouteConflict } {
+    let router = http.compile_app()?
+    count_reader(lane, true)
+    defer count_reader(lane, false)
+    answer_all(lane, lane.reads, router)
+}
+
+priv fn answer_all(lane: Lane, line: std.sync.Channel<Waiting>, router: http.Router) needs { http.App } {
     loop {
-        let one = lane.calls.recv() catch { std.sync.ChannelClosed { .. } => return }
+        let one = line.recv() catch { std.sync.ChannelClosed { .. } => return }
         let Waiting { job, req } = move one
         // The server is gone, so nobody would hear what became of it. Better not to begin.
-        if lane.calls.is_closed() { job.cancel(); continue }
+        if line.is_closed() { job.cancel(); continue }
         let asked = move req
         reply(lane, move job, http.dispatch(router, mut asked))
     }
+}
+
+priv fn count_reader(lane: Lane, more: bool) {
+    std.sync.Mutex.with(lane.api, { mut a => a.readers = if more { a.readers.saturating_add(1) } else { a.readers.saturating_sub(1) } })
 }
 
 priv fn count_worker(lane: Lane, more: bool) {
@@ -84,12 +130,14 @@ priv fn take_call(lane: Lane, options: Options, conn: http.ConnId, move req: htt
     let busy = http.Overloaded { in_flight: lane.answers.in_flight(), max_in_flight: MAX_CALLS, retry_after_secs: .Some(1) }
     let from = address(req, options)
     let most = options.api_calls_per_address
-    let (open, theirs) = std.sync.Mutex.with(lane.api, { mut a =>
+    let reads = req.head.method is .Get || req.head.method is .Head
+    let (workers, readers, theirs) = std.sync.Mutex.with(lane.api, { mut a =>
         let n: u64 = 0
         for one in a.from.values_view() { if one == from { n += 1 } }
-        (a.workers > 0 && a.stopping is .None, n)
+        if a.stopping is .None { (a.workers, a.readers, n) } else { (0u64, 0u64, n) }
     })
-    if !open { return .Err((busy, move req)) }
+    let to_reader = reads && readers > 0
+    if workers == 0 && !to_reader { return .Err((busy, move req)) }
     let job = lane.answers.try_submit(conn) catch { http.Overloaded { .. } => return .Err((busy, move req)) }
     if !options.api_other_sites && from_other_site(req) {
         reply(lane, move job, http.Response.status(403))
@@ -100,7 +148,7 @@ priv fn take_call(lane: Lane, options: Options, conn: http.ConnId, move req: htt
         return .Ok(())
     }
     std.sync.Mutex.with(lane.api, { mut a => a.from.insert(conn.raw(), from.clone()) })
-    match lane.calls.try_send(Waiting { job, req }) {
+    match (if to_reader { lane.reads.try_send(Waiting { job, req }) } else { lane.calls.try_send(Waiting { job, req }) }) {
         .Ok(_) => .Ok(())
         .Err(back) => {
             forget(lane, conn)
@@ -132,19 +180,56 @@ priv fn take_replies(lane: Lane, mut out: Vec<http.OffloadResult<http.Outcome>>)
     n
 }
 
-/// Passes on what was published on other threads. Each round renders a tab once, however much is in it, so a
-/// burst can't keep the server busy for long.
-priv fn take_posts(lane: Lane) needs { Runtime, http.SseHub } {
-    loop {
-        let all: Vec<Post> = []
-        while all.len() < POSTS_AT_ONCE {
+/// A group on its way: messages, and the sessions that still have to get them.
+priv struct Group { posts: Vec<Post> = [], to: Vec<str> = [] }
+
+/// Sessions that get a group in one go.
+priv const TABS_AT_ONCE: u64 = 100
+
+/// How long the server's loop passes on what was published before it looks after other requests.
+priv const SLICE_NS: u64 = 20_000_000
+
+/// Passes on a part of what was published on other threads: the next messages to the next tabs. A group renders
+/// each tab once, however much is in it. `false` when there was nothing left.
+priv fn take_part(lane: Lane) -> bool needs { Runtime, http.SseHub } {
+    let part = next_part(lane)
+    if part.to.len() == 0 {
+        let posts: Vec<Post> = []
+        while posts.len() < POSTS_AT_ONCE {
             match lane.posts.try_recv() {
-                .Ok(one) => all.push(one)
+                .Ok(one) => posts.push(one)
                 .Err(_) => break
             }
         }
-        if all.len() == 0 { return }
-        if Runtime.run(.Publish(all)) is .Updates(updates) { push_out(updates) }
+        if posts.len() == 0 { return false }
+        let .Listeners(to) = Runtime.run(.Listeners(posts.clone())) else { return true }
+        std.sync.Mutex.with(lane.group, { mut g => g.posts = posts.clone(); g.to = to.clone() })
+        return true
+    }
+    if Runtime.run(.Publish { posts: part.posts, only: .Some(part.to) }) is .Updates(updates) { push_out(updates) }
+    true
+}
+
+priv fn next_part(lane: Lane) -> Group {
+    std.sync.Mutex.with(lane.group, { mut g =>
+        let part = Group {}
+        if g.to.len() == 0 { return part }
+        part.posts = g.posts.clone()
+        while part.to.len() < TABS_AT_ONCE { part.to.push(g.to.pop() catch { std.NotFound { .. } => break }) }
+        part
+    })
+}
+
+/// Everything, for the end.
+priv fn take_posts(lane: Lane) needs { Runtime, http.SseHub } { while take_part(lane) {} }
+
+/// As much as fits in a turn of the server's loop. With thousands of tabs a group needs several, and in between
+/// others get theirs. What is published meanwhile makes the next group.
+priv fn take_some_posts(lane: Lane) needs { Runtime, http.SseHub, std.sys.Clock } {
+    if lane.posts.len() == 0 && std.sync.Mutex.with(lane.group, { mut g => g.to.len() }) == 0 { return }
+    let start = std.sys.Clock.now()
+    while take_part(lane) {
+        if std.sys.Clock.now().saturating_sub(start) >= SLICE_NS { wake_up(lane); return }
     }
 }
 

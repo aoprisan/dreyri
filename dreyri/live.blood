@@ -70,7 +70,10 @@ pub enum Call {
     /// Takes the paths of files that can be removed.
     Dropped
     /// Messages from outside of all sessions, all carried out before anything is rendered.
-    Publish(Vec<Post>)
+    /// With `only`, just these sessions get them, so that a call doesn't take long. See `Listeners`.
+    Publish { posts: Vec<Post>, only: Option<Vec<str>> = .None }
+    /// Which sessions subscribed to a topic of these?
+    Listeners(Vec<Post>)
     /// The paths of files that still wait for their message.
     Uploads
     Tick { now_ms: u64 }
@@ -97,6 +100,7 @@ pub enum Answer {
     Unchanged
     Jobs(Vec<Job>)
     Waiting(u64)
+    Listeners(Vec<str>)
     Saved(str)
     /// The app doesn't derive `dreyri.KeptApp`, so its sessions can't be saved.
     NotKept
@@ -307,15 +311,37 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             for one in s.sessions.values_view() { for u in one.uploads { out.push(u.path.clone()) } }
             .Files(out)
         }
-        .Publish(all) => {
+        .Publish { posts, only } => {
+            let to: Vec<u64> = []
+            match only {
+                .Some(sids) => { for sid in sids { if s.sessions.index_of_opt(sid) is .Some(i) { to.push(i) } } }
+                .None => { for i in 0..s.sessions.len() { to.push(i) } }
+            }
             let sent: Vec<Sent<Msg>> = []
-            for one in all {
+            let changed: Vec<u64> = []
+            for one in posts {
                 let msg = std.json.decode<Msg>(one.msg) catch { std.json.Bad { .. } => continue }
-                sent.push(Sent { from: 0, effect: Effect.Publish { topic: one.topic.clone(), msg } })
+                for i in to {
+                    let all = s.sessions.values_view_mut()
+                    if !all[i].topics.contains(one.topic) { continue }
+                    let fx: Effects<Msg> = Effects {}
+                    Live.update(mut all[i].model, msg.clone(), Input {}, mut fx)
+                    changed.push(i)
+                    for more in move sent_by<Msg>(i, move fx) { sent.push(move more) }
+                }
             }
             // Each may lead to as many as it could on its own.
-            let most = MAX_PUBLISHED.saturating_mul(sent.len())
-            .Updates(settle<M, Msg>(mut s, move sent, [], most))
+            .Updates(settle<M, Msg>(mut s, move sent, move changed, MAX_PUBLISHED.saturating_mul(posts.len())))
+        }
+        .Listeners(posts) => {
+            let topics: Vec<str> = []
+            for one in posts { if !topics.contains(one.topic) { topics.push(one.topic.clone()) } }
+            let out: Vec<str> = []
+            let all = s.sessions.values_view()
+            for i in 0..all.len() {
+                for t in topics { if all[i].topics.contains(t) { out.push(s.sessions.keys_view()[i].clone()); break } }
+            }
+            .Listeners(out)
         }
         .Waiting => .Waiting(s.waiting)
         .Save | .Load(_) => .NotKept

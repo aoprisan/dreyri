@@ -1,0 +1,98 @@
+/// Writes that can be sent again. A script that got no answer can't know whether its ticket was made. So it puts a
+/// random `Idempotency-Key` on the request, and repeats the same request with the same key until it gets one:
+///
+///     curl localhost:8088/api/tickets -H 'Authorization: Bearer secret' -H 'Idempotency-Key: 5f0c..' -d '{"title":"Disk is full"}'
+///
+/// The answer is saved together with what the request did, in one transaction. After a crash both are there, or
+/// neither is. A repeat gets the saved answer, and does nothing.
+namespace tickets
+
+/// For `sql.exec_script`, next to `SCHEMA`.
+priv const ANSWERS: str = "CREATE TABLE IF NOT EXISTS answers(id TEXT PRIMARY KEY, request TEXT NOT NULL, status INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL)"
+
+/// Seconds that an answer is kept. A repeat after that counts as a new request.
+priv const KEEP_ANSWERS: i64 = 24 * 3600
+
+@derive(sql.Row)
+priv struct Saved { request: str, status: i64, type: str, body: str }
+
+/// `Api`, with keys. The handlers know nothing of it.
+priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clock, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        provide { ApiLive(token.clone()), Api.App } { http.App.routes(mut b)? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let key = req.header("Idempotency-Key") ?? ""
+        if key == "" || req.head.method is .Get { return answer_to(token, mut req) }
+        if key.len() > 200 { return http.Response.status(400) }
+        // With the token in it, nobody gets an answer that was meant for somebody else.
+        let id = digest(["key", req.header("Authorization") ?? "", key])
+        let asked = digest(["request", "${req.head.method}", std.text.from_utf8_lossy(req.path()), std.text.from_utf8_lossy(req.query()), std.text.from_utf8_lossy(req.body_bytes())])
+        // The tabs hear of it once it is saved.
+        let held = dreyri.Held.new()
+        let refusal: Option<http.Response> = .None
+        let done = sql.tx_write(|mut t: sql.Tx| -> http.Response {
+            provide { sql.InTx(t.id()), dreyri.Topics.Later(held) } {
+                let _ = sql.exec("DELETE FROM answers WHERE at < ?", [sql.int(now() - KEEP_ANSWERS)])?
+                for s in sql.query_as<Saved>("SELECT request, status, type, body FROM answers WHERE id = ?", [sql.text(id)])? {
+                    // The same key on another request is a mistake of the client.
+                    if s.request != asked { return http.Response.status(422) }
+                    return http.Response.text(s.status.to_u16(), s.body.clone()).with_content_type(s.type)
+                }
+                let res = answer_to(token, mut req)
+                // What was refused did nothing. It may go better the next time, so it is not saved.
+                if res.status < 200 || res.status > 299 { refusal = .Some(res); fail sql.Error.Usage }
+                let body = match res.body { .Empty => "", .Text(s) => s.clone(), .Bytes(b) => std.text.from_utf8_lossy(b) }
+                let _ = sql.exec("INSERT INTO answers(id, request, status, type, body, at) VALUES(?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(asked), sql.int(res.status.to_i64()), sql.text(res.content_type), sql.text(body), sql.int(now())])?
+                res
+            }
+        }) catch {
+            err => {
+                held.drop()
+                return refusal ?? http.Response.status_problem_of(broken(err))
+            }
+        }
+        held.send()
+        done
+    }
+}
+
+priv fn answer_to(token: str, mut req: http.Request) -> http.Response needs { sql.Db, dreyri.Topics, std.sys.Stdio } {
+    provide { ApiLive(token.clone()), Api.App } { http.App.handle(mut req) }
+}
+
+/// The length before each part keeps `ab` and `c` apart from `a` and `bc`.
+priv fn digest(parts: [str]) -> str {
+    let all = ""
+    for p in parts { all.push("${p.len()}:$p") }
+    std.enc.hex_32(std.crypto.sha256(all))
+}
+
+test "a repeat gets the same answer, and does nothing" {
+    provide { sql.sqlite.Memory, std.sys.Clock.Fixed, std.sys.Stdio.Null, dreyri.Topics.None } {
+        sql.exec_script(SCHEMA)?
+        sql.exec_script(ANSWERS)?
+        provide { Once("secret"), http.Exchange.FromApp } {
+            let first = keyed("a", "secret", "Mail is down")
+            assert first.0 == 201 && first.1.contains("\"id\":1,")
+            assert keyed("a", "secret", "Mail is down") == first
+            assert keyed("a", "secret", "Another").0 == 422
+            assert keyed("b", "secret", "Mail is down").1.contains("\"id\":2,")
+            // What is refused is not kept, and nobody else gets the answer.
+            assert keyed("c", "secret", " ").0 == 422
+            assert keyed("c", "secret", "Better").0 == 201
+            assert keyed("a", "guess", "Mail is down").0 == 401
+            assert keyed("k".repeat(201), "secret", "Mail is down").0 == 400
+        }
+        assert all()?.len() == 3
+        // The clock stands at 0. A day later the key is free.
+        let _ = sql.exec("UPDATE answers SET at = ?", [sql.int(-KEEP_ANSWERS - 1)])?
+        provide { Once("secret"), http.Exchange.FromApp } { assert keyed("a", "secret", "Mail is down").1.contains("\"id\":4,") }
+    }
+}
+
+priv fn keyed(key: str, token: str, title: str) -> (u16, str) needs { http.Exchange } {
+    let res = http.call_exchange(http.TestReq.post("/api/tickets").bearer(token).header("Idempotency-Key", key).json(NewTicket { title: title.clone() }))
+    (res.status, std.text.from_utf8_lossy(res.body))
+}

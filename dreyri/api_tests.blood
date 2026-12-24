@@ -78,6 +78,95 @@ test "a call gets a 503 when nobody would answer it" {
     }
 }
 
+test "reads have a line of their own, once somebody reads" {
+    provide { std.sys.Signals.Test } {
+        let lane = Lane.new()
+        defer lane.release()
+        let (get, post) = ("GET /api/x HTTP/1.1\r\nHost: x", "POST /api/x HTTP/1.1\r\nHost: x")
+        count_worker(lane, true)
+        assert call(lane, Options {}, 1, get)
+        assert lane.calls.len() == 1 && lane.reads.len() == 0
+        count_reader(lane, true)
+        assert call(lane, Options {}, 2, get) && call(lane, Options {}, 3, post)
+        assert lane.calls.len() == 2 && lane.reads.len() == 1
+        // Whoever only reads leaves writes without an answer.
+        count_worker(lane, false)
+        assert call(lane, Options {}, 4, get) && !call(lane, Options {}, 5, post)
+        lane.close()
+        assert !call(lane, Options {}, 6, get)
+    }
+}
+
+test "what is held back is only sent once it is certain" {
+    provide { std.sys.Signals.Test } {
+        let lane = Lane.new()
+        defer lane.release()
+        for certain in [false, true] {
+            let held = Held.new()
+            provide { Topics.Later(held) } { publish("a", TMsg.Add(1)); publish("b", TMsg.Add(2)) }
+            assert lane.posts.len() == 0
+            if certain { provide { Topics.On(lane) } { held.send() } } else { held.drop() }
+        }
+        assert lane.posts.try_recv() is .Ok(one) && one.topic == "a"
+        assert lane.posts.try_recv() is .Ok(two) && two.topic == "b"
+    }
+}
+
+/// Each look at the clock takes 10 ms.
+priv layer SlowClock: std.sys.Clock {
+    let at: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(1)
+
+    fn now() -> u64 { at.fetch_add(10_000_000, .AcqRel) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+test "what is published reaches many tabs in parts" {
+    provide { std.sys.Signals.Test, SlowClock, JApp.Live(Store.new<Joiner>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        for i in 0..TABS_AT_ONCE * 2 + 50 { open_page("t$i") }
+        let _ = lane.posts.try_send(Post { topic: "j", msg: std.json.encode<TMsg>(.Add(1_000_000)) })
+        // By this clock there is time for the list of tabs and one part.
+        take_some_posts(lane)
+        assert reached() == TABS_AT_ONCE
+        // At the end the rest goes out at once.
+        take_posts(lane)
+        assert reached() == TABS_AT_ONCE * 2 + 50
+        assert !take_part(lane)
+        // Those that go away meanwhile are no trouble.
+        let _ = lane.posts.try_send(Post { topic: "j", msg: std.json.encode<TMsg>(.Add(1)) })
+        take_some_posts(lane)
+        for t in [1_000_000u64, 2_000_000] { let _ = Runtime.run(.Tick(t)) }
+        take_posts(lane)
+        assert reached() == 0
+    }
+}
+
+test "a group goes on where it stopped" {
+    provide { std.sys.Signals.Test, SlowClock, JApp.Live(Store.new<Joiner>()), http.SseHub.None } {
+        let lane = Lane.new()
+        defer lane.release()
+        let tabs = TABS_AT_ONCE * 2 + 50
+        for i in 0..tabs { open_page("t$i") }
+        let before = version_of("t0")
+        for n in [400_000u64, 600_000] { let _ = lane.posts.try_send(Post { topic: "j", msg: std.json.encode<TMsg>(.Add(n)) }) }
+        let turns: u64 = 0
+        while lane.posts.len() > 0 || reached() < tabs { take_some_posts(lane); turns += 1; assert turns < 10 }
+        assert turns == 2
+        // Both messages, and rendered once.
+        assert version_of("t0") == before + 1
+    }
+}
+
+/// How many heard of the million. Those that open a page hear of the later ones too, but these are few.
+priv fn reached() -> u64 needs { Runtime } {
+    let n: u64 = 0
+    for i in 0..TABS_AT_ONCE * 2 + 50 { if html_of("t$i").contains("heard 1000") { n += 1 } }
+    n
+}
+
 test "one address can't take every place" {
     provide { std.sys.Signals.Test } {
         let lane = Lane.new()
@@ -145,9 +234,9 @@ test "a message from outside that nobody can read is skipped" {
         let posts: Vec<Post> = []
         for msg in ["", "{", "null", "{\"Nope\":{}}", std.json.encode<TMsg>(.Add(7))] { posts.push(Post { topic: "j", msg: msg.clone() }) }
         posts.push(Post { topic: "other", msg: std.json.encode<TMsg>(.Add(100)) })
-        assert Runtime.run(.Publish(posts)) is .Updates(all) && all.len() == 1
+        assert Runtime.run(.Publish { posts }) is .Updates(all) && all.len() == 1
         assert html_of("a").contains("heard 8<")
-        assert Runtime.run(.Publish([])) == .Updates([])
+        assert Runtime.run(.Publish { posts: [] }) == .Updates([])
     }
 }
 

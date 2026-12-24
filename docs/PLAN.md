@@ -127,12 +127,12 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 
 # v0.5: more at a time
 
-## 16. An API that is easy to rely on
-- Several calls at a time that read, while one connection writes. `run_api` in several threads already works,
-  but nothing keeps their writes in order.
+## 16. An API that is easy to rely on (done)
+- `Lane.run_reads` gives calls that only read threads of their own, while one thread writes, in order.
 - `Idempotency-Key`: a write that got no answer can go again, and has its effect once. The key is saved in the
-  same transaction, so this is a pattern for the app's database, with help from dreyri where it can.
-- Spread out what is published when many tabs are open: 100 posts at once still take 1.4 s with 5,000 tabs.
+  same transaction, so this is a pattern for the app's database (`examples/tickets/once.blood`). dreyri helps with
+  `Held`: what a handler publishes goes out once the transaction is through.
+- What is published goes to 100 tabs at a time, and other requests get their turn in between.
 - Done when: a check kills the server in the middle of writes, repeats them all, and finds each one once.
 
 ## Not planned

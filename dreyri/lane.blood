@@ -20,10 +20,13 @@ pub struct Lane {
     priv done: std.sync.Channel<Answered>
     /// The API's requests, and what is to be sent for them: see `run_api`.
     priv calls: std.sync.Channel<Waiting>
+    /// Those that only read, while a thread is in `run_reads`.
+    priv reads: std.sync.Channel<Waiting>
     priv answers: http.OffloadQueue<http.Outcome>
     priv api: std.sync.Mutex<Calls>
     /// Published on other threads.
     priv posts: std.sync.Channel<Post>
+    priv group: std.sync.Mutex<Group>
     /// Wakes the server's loop, while it runs.
     priv wake: std.sync.Mutex<Option<http.OffloadWake>>
     /// Watches for SIGTERM and Ctrl-C. It is here because it has to start before the thread that does the work:
@@ -38,23 +41,27 @@ pub fn Lane.new() -> Lane needs { std.sys.Signals } {
         jobs: std.sync.Channel.new<Job>(0)
         done: std.sync.Channel.new<Answered>(0)
         calls: std.sync.Channel.new<Waiting>(0)
+        reads: std.sync.Channel.new<Waiting>(0)
         answers: http.OffloadQueue.new<http.Outcome>(http.OffloadOptions { max_in_flight: MAX_CALLS })
         api: std.sync.Mutex.new<Calls>(Calls { from: Map.new() })
         posts: std.sync.Channel.new<Post>(0)
+        group: std.sync.Mutex.new<Group>(Group {})
         wake: std.sync.Mutex.new<Option<http.OffloadWake>>(.None)
         stop: std.sync.Mutex.new<Option<std.sys.SignalWatcher>>(try std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int]))
     }
 }
 
 pub fn Lane.release(move lane: Lane) needs { std.sys.Signals } {
-    let Lane { jobs, done, calls, answers, api, posts, wake, stop } = move lane
+    let Lane { jobs, done, calls, reads, answers, api, posts, group, wake, stop } = move lane
     match std.sync.Mutex.into_inner(move stop) { .Some(w) => { let _ = try w.close() }, .None => () }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
     std.sync.Channel.release(move posts)
     calls.close_drain({ move w => drop_waiting(move w) })
+    reads.close_drain({ move w => drop_waiting(move w) })
     answers.close_drain({ move r => drop_result(move r) })
     let _ = std.sync.Mutex.into_inner(move api)
+    let _ = std.sync.Mutex.into_inner(move group)
     release_wake(std.sync.Mutex.into_inner(move wake))
 }
 
@@ -68,10 +75,11 @@ pub fn Lane.run(lane: Lane) needs { Work } {
     }
 }
 
-/// Takes no more jobs: from now on they fail. `run` finishes those that wait. `run_api` returns too.
+/// Takes no more jobs: from now on they fail. `run` finishes those that wait. `run_api` and `run_reads` return too.
 pub fn Lane.close(lane: Lane) {
     lane.jobs.close()
     lane.calls.close()
+    lane.reads.close()
 }
 
 /// Takes no more jobs, and fails those that wait. Put `defer lane.abandon()` first in the `fork` that
@@ -154,7 +162,7 @@ priv fn finish(job: Job, answer: Option<str>) needs { Runtime, http.SseHub } {
 /// The way back onto the server's thread. `http.WorkerLane` is meant for HTTP requests that take long,
 /// but the server's loop also gives it a handle to wake the loop with. Once woken it calls
 /// `drain_into`, and right after that it flushes the event streams.
-priv layer OnLane(lane: view Lane, options: view Options): http.WorkerLane needs { Runtime, http.SseHub, std.sys.Fs } {
+priv layer OnLane(lane: view Lane, options: view Options): http.WorkerLane needs { Runtime, http.SseHub, std.sys.Clock, std.sys.Fs } {
     fn is_active() -> bool { true }
     fn is_closed() -> bool { false }
     fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
@@ -171,7 +179,7 @@ priv layer OnLane(lane: view Lane, options: view Options): http.WorkerLane needs
         // First of all: what a call published before its answer is then in `posts`.
         let n = take_replies(lane, mut out)
         take_answers(lane)
-        take_posts(lane)
+        take_some_posts(lane)
         hand_out(lane)
         remove_dropped()
         n

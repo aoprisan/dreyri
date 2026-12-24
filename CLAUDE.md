@@ -31,7 +31,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/kept.blood` | `KeptApp`: sessions that outlive a restart |
 | `dreyri/effects.blood` | `Effects`: what `update` can ask for (subscribe, unsubscribe, publish, ask), as data |
 | `dreyri/lane.blood` | `Work` and `Lane`: jobs for another thread, and the way back |
-| `dreyri/api.blood` | The REST API next to the pages: `Lane.run_api`, `publish`, limits |
+| `dreyri/api.blood` | The REST API next to the pages: `Lane.run_api`, `Lane.run_reads`, `publish`, `Held`, limits |
 | `dreyri/files.blood` | Files that come with a form: pieces, limits, removal |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
@@ -90,5 +90,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 - `std.sys.Signals.open` only protects the thread that calls it and those it starts later. Open it before
   a `fork`, or the signal ends the process.
 - `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
+
+- A closure passed to `Mutex.with` can't move what it captures: clone it, or move it through another lock.
 
 Add to this list when you hit a new one.

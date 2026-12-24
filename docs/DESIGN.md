@@ -194,6 +194,14 @@ Not tried: an API behind the proxies of the guide, large answers, and streams.
 - **Published messages go through the engine in groups.** All that have come in by then are carried out, up to 100,
   and then each tab is rendered once. There is no timer: a single one goes out at once, and the busier the server,
   the larger the groups. A tab therefore doesn't show every step in between.
+- **A group goes to 100 tabs at a time**, for 20 ms. Then the server's loop looks after others before it goes on.
+  Full groups for all tabs, with a rest after each, were tried first: the last tab was done sooner than before, but
+  another request waited up to 0.63 s, because one full group already took that long.
+- **Reads have a line of their own once somebody calls `run_reads`**, so that they don't wait for a write. Without it
+  they wait in the same line as before. Writes stay on one thread, which keeps their order.
+- **Repeats are the app's affair.** Only its database can save a key together with what the request did. A memory of
+  keys in dreyri would be lost in the crash that makes a client repeat. dreyri has `Held`, because a message
+  about a change that was rolled back would be wrong. Refusals aren't saved: they did nothing.
 - **An API of another process is possible later.** Handlers know `dreyri.Topics` and nothing else of the pages.
 - **Refusing before queueing:** 503 when nobody would answer or 64 calls wait, 429 when one address has its share.
   The second needs `Options.address_header`, as the limit on sessions does.
@@ -210,6 +218,16 @@ clients at once, on one Linux machine with simulated tabs:
 | 5,000 | 6.3 s | 1.4 s | 1.6 s | 0.24 s |
 
 A single post reached 5,000 tabs in 80 ms, with and without groups.
+
+In parts, measured later on another day, so with the old version again next to it:
+
+| 5,000 tabs, 100 posts | Last tab has all | Longest wait of another request | CPU |
+|---|---|---|---|
+| Whole groups | 1.8 s | 0.28 s | 1.75 s |
+| 100 tabs at a time | 0.73 s | 0.07 s | 0.75 s |
+
+`examples/tickets` was killed 39 times in 25 s while 8 clients wrote with keys and repeated what got no answer.
+Each of the 6,597 tickets was there once. The same without keys left 7,432 tickets twice.
 
 Two connections to one SQLite file wrote side by side for 15 s (57,000 calls, 1,200 clicks) without a refusal.
 **Opening it is different:** when two threads do that at the same time, one gets `Error.Busy` at once. So
@@ -247,10 +265,11 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
 
 ## Known limits
 
-- The API answers one call at a time for each thread in `Lane.run_api`. A handler that traps ends the whole
+- The API answers one call at a time for each thread in `Lane.run_api` and `Lane.run_reads`. A handler that traps ends the whole
   server, like anything else in the app.
 - `publish` can't tell whether `msg` has the type that the pages expect. Another type is dropped.
-- A call that is cut off by a crash, or by a stop after ten seconds, may have done its work all the same.
+- A call that is cut off by a crash, or by a stop after ten seconds, may have done its work all the same. A key
+  makes it safe to repeat.
 - Someone who uploads slowly on purpose can hold all of `Limits.max_uploads_in_all`, so that others get "too
   large". Lower `max_upload`, or limit `/_dreyri/upload` in the proxy.
 - A chosen file is lost when its tab reloads into a new session: a script can't choose it again.
