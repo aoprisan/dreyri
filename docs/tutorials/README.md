@@ -46,5 +46,5 @@ Package {
 ```sh
 blood pkg lock             # fetches the packages
 blood run recipes.main     # http://localhost:8080
-blood test recipes         # runs the tests in the file
+blood test                 # runs the tests in the file
 ```
