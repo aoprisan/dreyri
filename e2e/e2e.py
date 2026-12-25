@@ -1,14 +1,26 @@
 """Browser checks against the built examples. Needs: pip install playwright && playwright install chromium
 Run with `just e2e`, which builds the examples first."""
 import sqlite3
-import http.client, json, os, re, signal, subprocess, sys, tempfile, time, urllib.request
+import http.client, json, os, re, signal, socket, subprocess, sys, tempfile, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 
+def wait_free(port):
+    """After a SIGKILL the port stays taken for some milliseconds: the kernel closes an io_uring listener late."""
+    for _ in range(100):
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", port)); return
+            except OSError:
+                time.sleep(0.01)
+    sys.exit(f"port {port} is taken")
+
 def start(name, port, cwd=None):
+    wait_free(port)
     p = subprocess.Popen([str(BIN / name)], stderr=subprocess.DEVNULL, cwd=cwd)
     for _ in range(50):
         try:

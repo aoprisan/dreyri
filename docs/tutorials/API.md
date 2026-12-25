@@ -99,7 +99,7 @@ impl http.Status for Refused {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/api/services")
+@http.Api(prefix: "/api/services")
 pub service Api {
     @http.get(path: "/")
     @http.headers(auth: "Authorization")
@@ -164,7 +164,7 @@ priv fn work(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.s
 
 priv fn answer(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     try {
-        provide { sql.sqlite.Open("status.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.App } {
+        provide { sql.sqlite.Open("status.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.Http.App } {
             sql.exec_script(SCHEMA)?
             lane.run_api() catch { err => std.sys.Stdio.eprintln("two routes clash: ${std.text.show(err)}") }
         }
@@ -220,7 +220,7 @@ The whole API runs in a test, with a database in memory and no socket:
 test "the API wants its token" {
     provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script(SCHEMA)?
-        provide { dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
+        provide { dreyri.Topics.None, ApiLive("secret"), Api.Http.App, http.Exchange.FromApp } {
             assert http.call_exchange(http.TestReq.get("/api/services")).status == 401
             for (token, state, status) in [("wrong", "up", 401u16), ("secret", "up", 200u16), ("secret", "gone", 422u16)] {
                 let call = http.TestReq.put("/api/services/mail").bearer(token).json(Report { state: state.clone() })

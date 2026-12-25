@@ -2,7 +2,7 @@
 
 You'll build a page where people leave their names, and everyone who has it open sees each new one
 appear. In the end the names are kept in a database. It takes one file and no JavaScript. You need
-Blood 0.0.22: run `just setup` in this repository, or see [Blood's own instructions](https://github.com/anomalyco/blood).
+Blood 0.0.23: run `just setup` in this repository, or see [Blood's own instructions](https://github.com/anomalyco/blood).
 
 ## 1. A new project
 

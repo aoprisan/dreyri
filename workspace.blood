@@ -1,6 +1,6 @@
 Workspace {
     members: ["dreyri", "examples/counter", "examples/todo", "examples/chat", "examples/notes", "examples/guestbook", "examples/words", "examples/board", "examples/tickets", "e2e/jobs"]
-    toolchain: "0.0.22"
+    toolchain: "0.0.23"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

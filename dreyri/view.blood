@@ -4,43 +4,48 @@ namespace dreyri
 /// Builds one render of a model. Text and attribute values are always escaped. `Msg` values are
 /// written as JSON into `data-dreyri-*` attributes, and come back typed in `Live.update`.
 pub struct View<Msg> {
-    priv buf: http.HtmlBuf
+    priv buf: html.Buffer
     /// Never set: it ties the builder to the message type its elements may send.
     priv sends: Option<Msg> = .None
 }
 
-pub fn View.new<Msg>() -> View<Msg> { View { buf: http.HtmlBuf.with_capacity(1024) } }
+pub fn View.new<Msg>() -> View<Msg> { View { buf: html.Buffer.with_capacity(1024) } }
 
-/// `<tag attrs>` around whatever `body` writes.
+/// `<tag attrs>` around whatever `body` writes. A `style` attribute is left out, as Blood's HTML builder
+/// refuses it: use a class and `Live.style`.
 pub fn View.el<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], body: (mut View<Msg>) -> ()) {
-    v.buf.open(tag, attrs)
-    body(mut v)
-    v.buf.close(tag)
+    // Not `open` and `close`: those write nothing for `select`, `svg`, `math` and `template`.
+    v.buf.element_with(tag, { mut t => for a in attrs { t.attr(a.0, a.1) } }, { mut b =>
+        let inner: View<Msg> = View { buf: std.mem.replace(mut b, html.Buffer.new()) }
+        body(mut inner)
+        let View { buf, sends: _ } = move inner
+        b = move buf
+    })
 }
 
 /// `<tag attrs>text</tag>`, with `text` escaped.
 pub fn View.leaf<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], text: str) {
-    v.buf.elem(tag, attrs, text)
+    v.buf.element(tag, attrs, text)
 }
 
 /// Escaped text.
 pub fn View.text<Msg>(mut v: View<Msg>, s: str) { v.buf.text(s) }
 
 /// A void element, such as `input` or `br`.
-pub fn View.void<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)]) { v.buf.void_elem(tag, attrs) }
+pub fn View.void<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)]) { v.buf.void_element(tag, attrs) }
 
 /// A button that sends `msg` when pressed. Every press counts, in order. Add `("data-dreyri-once", "")`
 /// to disable it until the server has answered.
 pub fn View.button<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], label: str, msg: Msg) {
     let all = with_message(attrs, "data-dreyri-click", std.json.encode<Msg>(msg))
     all.push(("type", "button"))
-    v.buf.elem("button", all, label)
+    v.buf.element("button", all, label)
 }
 
 /// A text input that sends `msg` as the user types, with the input as its one field (see `Input.get`).
 /// It waits for a short pause first, so a word is one message. Give it a `name`.
 pub fn View.input<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], msg: Msg) {
-    v.buf.void_elem("input", with_message(attrs, "data-dreyri-input", std.json.encode<Msg>(msg)))
+    v.buf.void_element("input", with_message(attrs, "data-dreyri-input", std.json.encode<Msg>(msg)))
 }
 
 /// The parts of a labelled input. `error` is empty when the value is fine.
@@ -59,9 +64,9 @@ pub fn View.field<Msg>(mut v: View<Msg>, attrs: [(str, str)], f: Labelled) {
         all.push(("aria-invalid", "true"))
         all.push(("aria-describedby", "${f.name}-error"))
     }
-    v.buf.elem("label", [("for", f.name.clone())], f.label)
-    v.buf.void_elem("input", all)
-    if f.error != "" { v.buf.elem("p", [("id", "${f.name}-error"), ("role", "alert"), ("class", "error")], f.error) }
+    v.buf.element("label", [("for", f.name.clone())], f.label)
+    v.buf.void_element("input", all)
+    if f.error != "" { v.buf.element("p", [("id", "${f.name}-error"), ("role", "alert"), ("class", "error")], f.error) }
 }
 
 /// A link to another page of this app. It goes there without a reload: see `Live.visit`. Write a
@@ -71,7 +76,7 @@ pub fn View.link<Msg>(mut v: View<Msg>, attrs: [(str, str)], href: str, label: s
     for a in attrs { all.push(a.clone()) }
     all.push(("href", href.clone()))
     all.push(("data-dreyri-link", ""))
-    v.buf.elem("a", all, label)
+    v.buf.element("a", all, label)
 }
 
 /// A checkbox that sends `msg` when toggled. Its state always comes from the model.
@@ -79,7 +84,7 @@ pub fn View.checkbox<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], check
     let all = with_message(attrs, "data-dreyri-change", std.json.encode<Msg>(msg))
     all.push(("type", "checkbox"))
     if checked { all.push(("checked", "")) }
-    v.buf.void_elem("input", all)
+    v.buf.void_element("input", all)
 }
 
 /// A form that sends `msg` with its named fields (see `Input.get`) when submitted.
@@ -88,9 +93,7 @@ pub fn View.checkbox<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], check
 /// the percentage, for the app's CSS.
 pub fn View.form<Msg: std.Json>(mut v: View<Msg>, attrs: [(str, str)], msg: Msg, body: (mut View<Msg>) -> ()) {
     let all = with_message(attrs, "data-dreyri-submit", std.json.encode<Msg>(msg))
-    v.buf.open("form", all)
-    body(mut v)
-    v.buf.close("form")
+    v.el("form", all, body)
 }
 
 /// The finished HTML.

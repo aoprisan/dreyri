@@ -19,7 +19,7 @@ priv struct Saved { request: str, status: i64, type: str, body: str }
 /// `Api`, with keys. The handlers know nothing of it.
 priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clock, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        provide { ApiLive(token.clone()), Api.App } { http.App.routes(mut b)? }
+        provide { ApiLive(token.clone()), Api.Http.App } { http.App.routes(mut b)? }
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -59,7 +59,7 @@ priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clo
 }
 
 priv fn answer_to(token: str, mut req: http.Request) -> http.Response needs { sql.Db, dreyri.Topics, std.sys.Stdio } {
-    provide { ApiLive(token.clone()), Api.App } { http.App.handle(mut req) }
+    provide { ApiLive(token.clone()), Api.Http.App } { http.App.handle(mut req) }
 }
 
 /// The length before each part keeps `ab` and `c` apart from `a` and `bc`.

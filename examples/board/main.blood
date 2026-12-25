@@ -85,7 +85,7 @@ impl http.Status for Refused {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/api/services")
+@http.Api(prefix: "/api/services")
 pub service Api {
     @http.get(path: "/")
     @http.headers(auth: "Authorization")
@@ -186,7 +186,7 @@ priv fn answer(lane: dreyri.Lane, token: str) needs { std.sys.Clock, std.sys.Fs,
 /// `false` when the database was busy.
 priv fn answered(lane: dreyri.Lane, token: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     try {
-        provide { sql.sqlite.Open("board.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.App } {
+        provide { sql.sqlite.Open("board.db", .{}), dreyri.Topics.On(lane), ApiLive(token.clone()), Api.Http.App } {
             sql.exec_script(SCHEMA)?
             lane.run_api() catch { err => std.sys.Stdio.eprintln("board: the routes of the API clash (${std.text.show(err)})") }
         }
@@ -230,7 +230,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 test "the API wants its token, and keeps the board small" {
     provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script(SCHEMA)?
-        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
+        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.Http.App, http.Exchange.FromApp } {
             for auth in ["Bearer ", "Bearer secre", "Bearer secret2", "secret", "x"] {
                 assert http.call_exchange(http.TestReq.get("/api/services").header("Authorization", auth)).status == 401
             }
@@ -242,7 +242,7 @@ test "the API wants its token, and keeps the board small" {
             assert put("s2", "") == 422
         }
         assert read()?.len() == MOST.to_u64()
-        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive(""), Api.App, http.Exchange.FromApp } {
+        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive(""), Api.Http.App, http.Exchange.FromApp } {
             assert http.call_exchange(http.TestReq.get("/api/services").header("Authorization", "Bearer ")).status == 401
         }
     }
