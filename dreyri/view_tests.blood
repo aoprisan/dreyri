@@ -11,3 +11,11 @@ test "a field without an error is not marked" {
     v.field([], name: "mail", label: "E-mail")
     assert v.finish() == "<label for=\"mail\">E-mail</label><input id=\"mail\" name=\"mail\" value=\"\">"
 }
+
+test "every element is written, also those that Blood's builder treats in a special way" {
+    let v: View<TMsg> = View.new()
+    v.el("select", [("name", "size")]) { mut v => v.leaf("option", [("value", "a\"b")], "<S>") }
+    v.el("svg", [("viewBox", "0 0 1 1")]) { mut v => v.void("path", [("d", "M0 0")]) }
+    v.text("after")
+    assert v.finish() == "<select name=\"size\"><option value=\"a&quot;b\">&lt;S&gt;</option></select><svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg>after"
+}

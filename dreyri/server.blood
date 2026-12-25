@@ -157,18 +157,18 @@ priv fn page(req: http.Request, options: Options) -> http.Response needs { Runti
     let opened = Runtime.run(.Open { sid: sid.clone(), url, addr: address(req, options), cookie })
     if opened is .NotFound { return http.Response.status(404) }
     if opened is .TooMany { return http.Response.status(429) }
-    let .Page { title, style, html, others } = opened else { return http.Response.status(503) }
+    let .Page { title, style, html: markup, others } = opened else { return http.Response.status(503) }
     push_out(others)
-    let b = http.HtmlBuf.new()
-    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
-    b.elem("title", [], title)
-    b.raw("<style>")
-    b.raw(style)
-    b.raw("</style><script src=\"/_dreyri/client.js\" defer></script></head><body><main id=\"dreyri\" data-sid=\"")
+    let b = html.Buffer.new()
+    b.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.element("title", [], title)
+    b.raw_trusted("<style>")
+    b.raw_trusted(style)
+    b.raw_trusted("</style><script src=\"/_dreyri/client.js\" defer></script></head><body><main id=\"dreyri\" data-sid=\"")
     b.text(sid)
-    b.raw("\">")
-    b.raw(html)
-    b.raw("</main></body></html>")
+    b.raw_trusted("\">")
+    b.raw_trusted(markup)
+    b.raw_trusted("</main></body></html>")
     http.Response.html(200, b.finish())
         .with_header("Cache-Control", "no-store")
         .with_header("Content-Security-Policy", CSP)

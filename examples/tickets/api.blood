@@ -26,7 +26,7 @@ impl http.Status for Refused {
 }
 
 @derive(http.Api)
-@http.api(prefix: "/api/tickets")
+@http.Api(prefix: "/api/tickets")
 pub service Api {
     @http.get(path: "/")
     @http.headers(auth: "Authorization")
@@ -87,7 +87,7 @@ priv fn broken(err: sql.Error) -> Refused needs { std.sys.Stdio } {
 test "the API wants its token, and says what is wrong" {
     provide { sql.sqlite.Memory, std.sys.Clock.Fixed } {
         sql.exec_script(SCHEMA)?
-        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.App, http.Exchange.FromApp } {
+        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.Http.App, http.Exchange.FromApp } {
             for path in ["/api/tickets", "/api/tickets/1"] {
                 assert http.call_exchange(http.TestReq.get(path)).status == 401
                 assert http.call_exchange(http.TestReq.get(path).bearer("secre")).status == 401

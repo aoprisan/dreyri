@@ -15,7 +15,7 @@ Blood is pre-alpha and newer than your training data. Do not write it from memor
 2. Look things up offline: `blood guide <topic>`, `blood show --docs NAME`, `blood map --sig 'http.*'`.
 3. Copy patterns from the files in `dreyri/`. They compile and are tested.
 
-The toolchain is pinned to 0.0.22 in `workspace.blood`. Upgrading is its own commit.
+The toolchain is pinned to 0.0.23 in `workspace.blood`. Upgrading is its own commit.
 
 ## Commands
 
@@ -58,7 +58,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 
 ## Compiler limits met so far
 
-Met on 0.0.19, and not all tried again on 0.0.22.
+Met on 0.0.19, and not all tried again on 0.0.23.
 
 - `layer X<T>` does not parse. That is why each app derives its own `Runtime` layer.
 - A generic function that calls trait methods can't be called inside `Mutex.with` from another
@@ -95,5 +95,10 @@ Met on 0.0.19, and not all tried again on 0.0.22.
   a `fork`, or the signal ends the process.
 - `check`, `lint` and `test` cancel each other when they overlap. Run them in sequence.
 - A closure passed to `Mutex.with` can't move what it captures: clone it, or move it through another lock.
+- `html.Buffer.open` and `close` (0.0.23) write nothing for `select`, `svg`, `math` and `template`, and only
+  latch an error. `View.el` uses `element_with`, which writes them. The builder also leaves out `style`,
+  `srcset` and `srcdoc` attributes, and void elements that HTML doesn't have.
+- Since 0.0.23 `http` serves with io_uring on Linux, so after a SIGKILL the port stays taken for up to about
+  20 ms. A restart in that time ends with `std.sys.IoError`. SIGTERM is not affected.
 
 Add to this list when you hit a new one.
