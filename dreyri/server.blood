@@ -31,7 +31,7 @@ pub struct Options {
     pub uploads: str = ""
     /// Bytes that may wait for one tab. Its stream is closed when more do, and the tab connects again. So a page with
     /// more HTML than this shows, but never goes online. A higher number lets slow clients take more memory.
-    pub max_waiting: u64 = 4 * 1024 * 1024
+    pub max_waiting: u64 = 4_194_304
     /// The name of the cookie that `Live.recognise` gets. dreyri never sets one: see `examples/tickets`.
     pub cookie: str = ""
     /// Requests to this path and below it, such as `/api`, go to the `http.App` in `Lane.run_api`. Empty means

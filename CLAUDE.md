@@ -101,5 +101,6 @@ Met on 0.0.19, and not all tried again on 0.0.23.
   `srcset` and `srcdoc` attributes, and void elements that HTML doesn't have.
 - Since 0.0.23 `http` serves with io_uring on Linux, so after a SIGKILL the port stays taken for up to about
   20 ms. A restart in that time ends with `std.sys.IoError`. SIGTERM is not affected.
+- A default can't be an expression such as `4 * 1024` (`field_default`). Write the number.
 
 Add to this list when you hit a new one.
