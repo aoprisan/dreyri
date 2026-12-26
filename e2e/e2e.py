@@ -414,7 +414,8 @@ def main():
             assert call(8087, "PUT", "/api/services/web", {"state": "up"}, **key)[0] == 200
             expect(two.locator("li")).to_have_text(["<b>mail: down", "web: up"])
             one.get_by_role("button").click()  # The other thread writes to the same database.
-            expect(two.locator("li")).to_have_text("<b>mail: down")
+            # A list waits for the second row to go. A string fails at once when two rows match.
+            expect(two.locator("li")).to_have_text(["<b>mail: down"])
             assert call(8087, "GET", "/api/services", **key)[:2] == (200, '{"services":[{"name":"<b>mail","state":"down"}]}')
             for status, args in {401: ("PUT", "/api/services/x", {"state": "up"}), 404: ("GET", "/api/nope"), 405: ("DELETE", "/api/services/x")}.items():
                 assert call(8087, *args)[0] == status, status
