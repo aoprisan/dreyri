@@ -31,7 +31,7 @@ impl dreyri.Live<Msg> for Page {
 
     fn view(m: Page, mut v: dreyri.View<Msg>) {
         v.button([("id", "click")], "+", Msg.Click)
-        for job in ["slow", "quick", "bad"] { v.button([("id", job.clone())], job, Msg.Start { job: job.clone() }) }
+        for job in ["slow", "long", "quick", "bad"] { v.button([("id", job.clone())], job, Msg.Start { job: job.clone() }) }
         v.button([("id", "later")], "later", Msg.Later)
         v.leaf("p", [("id", "clicks")], "${m.clicks}")
         v.leaf("p", [("id", "note")], m.note)
@@ -87,6 +87,7 @@ priv layer Worker: dreyri.Work {
         let .Start(name) = msg else { return .None }
         if name == "bad" { return .None }
         if name == "slow" { sleep(2_000_000_000) }
+        if name == "long" { sleep(8_000_000_000) }
         .Some(std.json.encode<Msg>(Msg.Answer { text: "$name is done" }))
     }
 }

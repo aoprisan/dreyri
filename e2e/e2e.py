@@ -196,13 +196,13 @@ def main():
             j, k = tab("http://localhost:8084"), tab("http://localhost:8084")
             j.click("#quick"); expect(j.locator("#note")).to_have_text("quick is done")
             j.click("#bad"); expect(j.locator("#note")).to_have_text("failed")
-            j.click("#slow"); expect(j.locator("#note")).to_have_text("waiting")
+            j.click("#long"); expect(j.locator("#note")).to_have_text("waiting")
             began = time.time()
             for _ in range(20): k.click("#click")
             expect(k.locator("#clicks")).to_have_text("20")
-            expect(j.locator("#note")).to_have_text("waiting")  # The job takes 2 s, so nobody waited for it.
+            expect(j.locator("#note")).to_have_text("waiting")  # The job takes 8 s, so nobody waited for it, also on a slow machine.
             print(f"ok  other tabs stay quick while a job is slow (20 clicks in {time.time() - began:.1f} s)")
-            expect(j.locator("#note")).to_have_text("slow is done")
+            expect(j.locator("#note")).to_have_text("long is done", timeout=15000)
             j.click("#later"); expect(j.locator("#note")).to_have_text("quick is done", timeout=2500)
             print("ok  answers and failures arrive without a click, also those of a tick")
 
@@ -481,7 +481,10 @@ def main():
                 return r[1]
             with ThreadPoolExecutor(8) as pool:
                 writes = [pool.submit(insist, n) for n in range(1500)]
-                for _ in range(3): time.sleep(0.2); servers["tickets"].kill(); servers["tickets"].wait(); servers["tickets"] = start("tickets", 8088, folder.name)
+                # Goes by the number of writes and not by the clock, so that a fast or slow machine also stops in the middle.
+                for enough in (100, 400, 700):
+                    while sum(w.done() for w in writes) < enough: time.sleep(0.005)
+                    servers["tickets"].kill(); servers["tickets"].wait(); servers["tickets"] = start("tickets", 8088, folder.name)
                 assert not writes[-1].done(), "the server was killed too late to prove anything"
                 bodies = [w.result() for w in writes]
             assert [insist(n) for n in range(0, 1500, 50)] == bodies[::50]
