@@ -14,6 +14,7 @@ For Blood 0.0.23.
 **Pages**
 - `Options.lang` sets the language of the pages. It was always `en`, which is still the default.
 - A radio button or an option of a `select` that the model chooses is shown as chosen, also after the user chose another one.
+- `Options.max_waiting` lets pages with more than 4 MB of HTML go online.
 
 **When you upgrade**
 - Your app needs no changes. The browser script is new, so open tabs reload once.

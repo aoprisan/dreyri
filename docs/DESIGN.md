@@ -281,7 +281,8 @@ phone changes networks, the server hears of it late.
 
 ## Known limits
 
-- A page over about 4 MB of HTML shows, but its tab stays offline: Blood closes a stream with more than that waiting.
+- A page over about 4 MB of HTML shows, but its tab stays offline, unless `Options.max_waiting` is raised: Blood closes
+  a stream with more than that waiting.
 - The API answers one call at a time for each thread in `Lane.run_api` and `Lane.run_reads`. A handler that traps ends the whole
   server, like anything else in the app.
 - `publish` can't tell whether `msg` has the type that the pages expect. Another type is dropped.

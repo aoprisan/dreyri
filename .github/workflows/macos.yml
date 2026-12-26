@@ -1,0 +1,17 @@
+# Apart from `ci`, because GitHub doesn't always have a Mac free.
+name: macos
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: pip3 install --break-system-packages rust-just==1.60.0 playwright==1.63.0
+      - run: python3 -m playwright install chromium
+      - run: just setup
+      - run: just gate

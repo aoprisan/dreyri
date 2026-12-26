@@ -29,6 +29,9 @@ pub struct Options {
     /// A folder for files that come with a form, such as `uploads`. It is made if it isn't there. Two apps
     /// can't share one: each removes what it doesn't know. When this is empty, a form with a file fails.
     pub uploads: str = ""
+    /// Bytes that may wait for one tab. Its stream is closed when more do, and the tab connects again. So a page with
+    /// more HTML than this shows, but never goes online. A higher number lets slow clients take more memory.
+    pub max_waiting: u64 = 4 * 1024 * 1024
     /// The name of the cookie that `Live.recognise` gets. dreyri never sets one: see `examples/tickets`.
     pub cookie: str = ""
     /// Requests to this path and below it, such as `/api`, go to the `http.App` in `Lane.run_api`. Empty means
@@ -92,7 +95,7 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
                 let _ = http.SseHub.subscribe(meta.conn_id, sid)
                 // A reconnecting tab may have missed renders, so every stream starts with the latest.
                 let _ = http.SseHub.push_to(meta.conn_id, frame(now))
-                .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: 4 * 1024 * 1024 } }
+                .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000, max_queue_bytes: options.max_waiting } }
             }
             // The session id must come in a header: another site cannot send one without a CORS
             // preflight, which this server never grants.
