@@ -1,6 +1,6 @@
 # Putting an app online
 
-> Blood is pre-alpha, and so is dreyri. Use this for things you can afford to lose or to have down.
+> Blood is pre-alpha, and dreyri depends on it. Keep backups, and expect to update both together.
 
 dreyri serves plain HTTP on `127.0.0.1`, so only programs on the same machine reach it. You need a proxy
 in front that speaks HTTPS. The configurations below were tried with Caddy 2.6 and nginx 1.24 and the
@@ -98,6 +98,7 @@ With systemd, in `/etc/systemd/system/guestbook.service`:
 [Unit]
 Description=Guestbook
 After=network.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/opt/guestbook/guestbook
@@ -105,6 +106,7 @@ DynamicUser=yes
 StateDirectory=guestbook
 WorkingDirectory=/var/lib/guestbook
 Restart=always
+RestartSec=1
 LimitNOFILE=20000
 
 [Install]
@@ -112,6 +114,15 @@ WantedBy=multi-user.target
 ```
 
 `guestbook.db` ends up in `/var/lib/guestbook`. A server holds at most 10,000 connections.
+Without `StartLimitIntervalSec=0`, systemd gives up for good when the app ends five times within ten seconds.
+
+## Watching it
+
+- **Is it up?** `GET /_dreyri/health` answers `200` and `ok`, from the thread that serves the pages. So it also
+  gets no answer when that thread hangs. Don't point a monitor at a page: each request for one opens a session.
+- **Is it full or under attack?** The proxy's log has the status of every request. A `503` for a page means that
+  `Limits.max_sessions` tabs are open, and a `429` that one address or one tab was over its limits.
+- **Did it crash?** `journalctl -u guestbook` shows what a trap said, and how often the app was started again.
 
 Run one process per app: two would not share sessions.
 

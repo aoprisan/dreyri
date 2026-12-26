@@ -33,6 +33,18 @@ test "the page gets the one cookie that the app asked for" {
     }
 }
 
+test "a health check opens no session, and pages say their language" {
+    let store = Store.with_limits<T>(Limits { max_sessions: 1 })
+    provide { std.sys.Random.Fixed, std.sys.MemFs(), TApp.Live(store), http.SseHub.None, Server(Options { lang: "ro\"<" }) } {
+        let page = std.text.from_utf8_slice(http.call_exchange(http.TestReq.get("/")).body) ?? ""
+        assert page.contains("<html lang=\"ro&quot;&lt;\">")
+        for _ in 0..3 { assert http.call_exchange(http.TestReq.get("/_dreyri/health")).status == 200 }
+        // The one session is still there.
+        assert http.call_exchange(http.TestReq.post("/_dreyri/event").header("X-Dreyri-Session", sid_of(page)).body_text(ADD)).status == 204
+        assert http.call_exchange(http.TestReq.get("/_dreyri/stream?sid=${sid_of(page)}")).status == 200
+    }
+}
+
 test "a repeat is answered like the first, and a number must be one" {
     provide { std.sys.Random.Fixed, std.sys.MemFs(), TApp.Live(small()), http.SseHub.None, Server(Options {}) } {
         let sid = sid_of(std.text.from_utf8_slice(http.call_exchange(http.TestReq.get("/")).body) ?? "")

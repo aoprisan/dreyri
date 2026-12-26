@@ -35,6 +35,12 @@ impl dreyri.Live<Msg> for Page {
         v.button([("id", "later")], "later", Msg.Later)
         v.leaf("p", [("id", "clicks")], "${m.clicks}")
         v.leaf("p", [("id", "note")], m.note)
+        // Choices that the server makes: whether the number of clicks is even.
+        v.el("select", [("id", "parity")]) { mut v =>
+            for i in 0u64..3 { v.leaf("option", mark(i == m.clicks % 2, "selected", []), ["even", "odd", "neither"][i]) }
+        }
+        v.void("input", mark(m.clicks % 2 == 0, "checked", [("type", "radio"), ("name", "r"), ("id", "even")]))
+        v.void("input", mark(m.clicks % 2 == 1, "checked", [("type", "radio"), ("name", "r"), ("id", "odd")]))
     }
 
     fn tick(mut m: Page, mut fx: dreyri.Effects<Msg>) -> bool {
@@ -42,6 +48,11 @@ impl dreyri.Live<Msg> for Page {
         m.ticking = false
         false
     }
+}
+
+priv fn mark(on: bool, name: str, move attrs: Vec<(str, str)>) -> Vec<(str, str)> {
+    if on { attrs.push((name.clone(), "")) }
+    attrs
 }
 
 @derive(dreyri.KeptApp)

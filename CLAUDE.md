@@ -5,6 +5,7 @@ server. The browser gets new HTML over server-sent events and morphs the page in
 
 - `docs/PLAN.md`: what to build next, in order, with the definition of done for each phase
 - `docs/DEPLOY.md`: proxies, limits and backups for an app that is online
+- `CHANGELOG.md`: what each version changes for apps
 - `docs/DESIGN.md`: the decisions so far and why. Update it when you change one.
 
 ## Before writing Blood

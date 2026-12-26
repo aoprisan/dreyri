@@ -23,11 +23,16 @@ pub const CLIENT_JS: str = r##"(() => {
   // Elements with an id are matched by id, the rest by position.
   function morph(from, to) {
     if (from.nodeType !== to.nodeType || from.nodeName !== to.nodeName) { from.replaceWith(to); return; }
+    // Once the user has chosen, the browser goes by what it remembers and not by the attribute. So a choice
+    // that the server changes has to be set, and one that it leaves alone must stay.
+    const chosen = { OPTION: "selected", INPUT: from.type === "radio" && "checked" }[from.nodeName];
+    const change = chosen && from.hasAttribute(chosen) !== to.hasAttribute(chosen);
     if (from.nodeType !== 1) { if (from.data !== to.data) from.data = to.data; return; }
     for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
     for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
     if (busy.has(from)) { busy.set(from, from.disabled); from.disabled = true; }
     if (from.nodeName === "INPUT" && from.type === "checkbox") from.checked = to.hasAttribute("checked");
+    if (change) from[chosen] = to.hasAttribute(chosen);
     children(from, to);
   }
 

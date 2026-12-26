@@ -263,8 +263,25 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
 - **Next to the queue of messages, not in it**, so a click during a long upload arrives at once. The form's
   message joins the queue when its files are there: it can arrive after clicks that came later.
 
+## A flood of pages
+
+Asking for a page opens a session, and one without a stream is kept for 30 s. So a single client took all 10,000
+in 1.6 s, and everybody else got a 503 until it stopped. The limit for each address helps, but only behind a proxy
+that writes the header, and not against many addresses.
+
+A browser opens its stream as soon as it has the page. So once the server is full, a new page takes the place of the
+oldest one that never did. In such a flood a real tab has more than a second to open its stream, and then nobody
+can take its place. A page takes about 0.13 ms before the server is full, and 0.26 ms after, because it looks
+through all sessions. Tabs that are open still count: with 10,000 of them, new pages get a 503.
+
+If a tab does lose its session before it connects, it reloads, as after a restart.
+
+A session can have 20 streams. Without a limit, one could take all connections. More than one is normal: when a
+phone changes networks, the server hears of it late.
+
 ## Known limits
 
+- A page over about 4 MB of HTML shows, but its tab stays offline: Blood closes a stream with more than that waiting.
 - The API answers one call at a time for each thread in `Lane.run_api` and `Lane.run_reads`. A handler that traps ends the whole
   server, like anything else in the app.
 - `publish` can't tell whether `msg` has the type that the pages expect. Another type is dropped.
@@ -282,7 +299,7 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
   process crashes are lost.
 - `update` runs on the server's only thread, so publishing to a topic renders every subscriber before the next request.
 - A topic keeps no history: a session only hears what is published after it subscribed.
-- 10,000 sessions at most. One client can use them all, unless `Options.address_header` names the
+- 10,000 open tabs at most. One client can use them all, unless `Options.address_header` names the
   header in which your proxy writes the client's address.
 - After half a minute without an answer a message is given up. The text of a form comes back, a click is
   lost, and `#dreyri` gets `data-failed`, which the app has to give a style. The message may have arrived
@@ -293,4 +310,4 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
 - When a tab reloads into a new session only text comes back: no ticked boxes, choices, files or `contenteditable`.
 - Cleartext HTTP on 127.0.0.1, with one connection per tab: it needs a proxy with HTTPS and HTTP/2, that
   keeps ids out of its logs (see [the guide](DEPLOY.md)).
-- Not for production: Blood itself is pre-alpha.
+- Blood itself is pre-alpha.

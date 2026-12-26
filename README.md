@@ -8,7 +8,15 @@ server-sent events. No JavaScript to write.
 
 *Dreyri* is Old Norse for flowing blood.
 
-> **Experimental.** Blood is early pre-alpha, and so is this. Not for production.
+**Status:** version 0.6, for small apps on one server. Every feature has a test, browser checks cover restarts,
+crashes and lost connections, and a fuzzer writes to the engine what a hostile client might. Two things to know
+before you rely on it:
+
+- **Blood itself is early pre-alpha.** Each version of dreyri is built and tested with one version of Blood.
+- **One process and one thread serve all pages.** An error in your code that traps, such as an index that is out
+  of range, ends the app for everybody. Something has to start it again: see [the guide](docs/DEPLOY.md).
+
+Until 1.0, a change that breaks apps raises the second number, and the [changelog](CHANGELOG.md) says what to do.
 
 ```rust
 @derive(Default, Copy)

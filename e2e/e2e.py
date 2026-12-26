@@ -176,6 +176,23 @@ def main():
             expect(c.locator("#reset")).to_be_focused()
             print("ok  a button waits for its answer")
 
+            o = tab("http://localhost:8084")
+            o.select_option("#parity", "neither"); o.check("#odd")
+            o.click("#quick"); expect(o.locator("#note")).to_have_text("quick is done")
+            expect(o.locator("#parity")).to_have_value("neither"); expect(o.locator("#odd")).to_be_checked()
+            o.click("#click"); o.click("#click"); expect(o.locator("#clicks")).to_have_text("2")
+            expect(o.locator("#parity")).to_have_value("even"); expect(o.locator("#even")).to_be_checked()
+            print("ok  what the user chose stays, until the server chooses something else")
+            o.close()
+
+            assert call(8080, "GET", "/_dreyri/health")[:2] == (200, "ok")
+            flood = [call(8080, "GET", "/")[0] for _ in range(10_050)]
+            assert set(flood) == {200}, set(flood)
+            before = a.locator("#count").inner_text(); a.click("#inc")
+            expect(a.locator("#count")).not_to_have_text(before)
+            expect(tab("http://localhost:8080").locator("#count")).to_have_text("0")
+            print("ok  a client that only asks for pages keeps nobody out, and ends no open tab")
+
             j, k = tab("http://localhost:8084"), tab("http://localhost:8084")
             j.click("#quick"); expect(j.locator("#note")).to_have_text("quick is done")
             j.click("#bad"); expect(j.locator("#note")).to_have_text("failed")

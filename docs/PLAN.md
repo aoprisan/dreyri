@@ -135,5 +135,13 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - What is published goes to 100 tabs at a time, and other requests get their turn in between.
 - Done when: a check kills the server in the middle of writes, repeats them all, and finds each one once.
 
+# v0.6: apps that stay up
+
+## 17. What a server on the internet meets (done)
+- A client that only asks for pages keeps nobody out, and one session can't take all connections.
+- `/_dreyri/health` for monitors, and a guide on what to watch.
+- `Options.lang`, and choices in `select` and radio buttons follow the model after the user has touched them.
+- Done when: a browser check floods a server, and open tabs and new ones still work.
+
 ## Not planned
 An ORM, accounts as part of dreyri (`examples/tickets` shows how an app has them) or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

@@ -8,12 +8,15 @@ priv const ROUTE_EVENT: u32 = 4
 priv const ROUTE_VISIT: u32 = 5
 priv const ROUTE_HOME: u32 = 6
 priv const ROUTE_UPLOAD: u32 = 7
+priv const ROUTE_HEALTH: u32 = 8
 /// From here on, one for each method and path of the API.
-priv const ROUTE_API: u32 = 8
+priv const ROUTE_API: u32 = 9
 
 priv const CSP: str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 pub struct Options {
+    /// The language of the pages, such as `ro` or `pt-BR`. Screen readers and translators go by it.
+    pub lang: str = "en"
     /// The request header in which your proxy puts the client's address, such as `X-Forwarded-For`.
     /// The last address in it counts: a client can write the ones before. Blood's HTTP server doesn't
     /// tell the address itself, so when this is empty `Limits.max_sessions_per_address` does nothing.
@@ -53,6 +56,7 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
         b.add(.Get, "/", ROUTE_HOME)?
         b.add(.Get, "/*path", ROUTE_PAGE)?
         b.add(.Get, "/_dreyri/client.js", ROUTE_CLIENT)?
+        b.add(.Get, "/_dreyri/health", ROUTE_HEALTH)?
         b.add_stream(.Get, "/_dreyri/stream", ROUTE_STREAM)?
         b.add_with_plan(.Post, "/_dreyri/event", ROUTE_EVENT, .Buffer { max_bytes: .Some(64 * 1024) })?
         b.add_with_plan(.Post, "/_dreyri/visit", ROUTE_VISIT, .Buffer { max_bytes: .Some(8 * 1024) })?
@@ -76,10 +80,14 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
                 .with_content_type("text/javascript; charset=utf-8")
                 .with_header("Cache-Control", "no-cache")
                 .with_header("X-Content-Type-Options", "nosniff"))
+            // Opens no session, as asking for a page would. The answer comes from the thread that serves the pages.
+            ROUTE_HEALTH => .Reply(http.Response.text(200, "ok").with_header("Cache-Control", "no-store"))
             ROUTE_STREAM => {
                 let query = std.text.from_utf8_slice(req.query()) ?? ""
                 let sid = http.Form.get_cloned(http.Form.parse(query), "sid") ?? ""
-                let .Latest(now) = Runtime.run(.Connect(sid.clone())) else { return .Reply(http.Response.status(410)) }
+                let opened = Runtime.run(.Connect(sid.clone()))
+                if opened is .TooMany { return .Reply(http.Response.status(429)) }
+                let .Latest(now) = opened else { return .Reply(http.Response.status(410)) }
                 std.sync.Mutex.with(streams, { mut s => s.by_conn.insert(meta.conn_id.raw(), sid.clone()) })
                 let _ = http.SseHub.subscribe(meta.conn_id, sid)
                 // A reconnecting tab may have missed renders, so every stream starts with the latest.
@@ -160,7 +168,9 @@ priv fn page(req: http.Request, options: Options) -> http.Response needs { Runti
     let .Page { title, style, html: markup, others } = opened else { return http.Response.status(503) }
     push_out(others)
     let b = html.Buffer.new()
-    b.raw_trusted("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    b.raw_trusted("<!doctype html><html lang=\"")
+    b.text(options.lang)
+    b.raw_trusted("\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
     b.element("title", [], title)
     b.raw_trusted("<style>")
     b.raw_trusted(style)

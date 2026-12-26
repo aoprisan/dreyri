@@ -115,9 +115,9 @@ pub enum Answer {
     NotFound
     /// The body was not a message of this app, or one that `Live.accepts` refuses.
     Malformed
-    /// `Limits.max_sessions` is reached.
+    /// `Limits.max_sessions` is reached, and every session belongs to an open tab.
     Full
-    /// This address has too many sessions, or this session sends too fast.
+    /// This address has too many sessions, or this session sends too fast or has too many streams.
     TooMany
 }
 
@@ -131,9 +131,13 @@ pub service Runtime {
 
 @derive(Copy)
 pub struct Limits {
+    /// When there are this many, a new one takes the place of the oldest whose page never opened its stream,
+    /// such as that of a crawler. When all did, new pages get a 503.
     pub max_sessions: u64 = 10_000
     /// Open sessions of one address. It needs `Options.address_header`: see there.
     pub max_sessions_per_address: u64 = 100
+    /// Open streams of one session. A tab has one, and for a while more after its connection was lost.
+    pub max_streams: u64 = 20
     /// Messages, visits and pieces of files of one session between two ticks, so in about a second.
     pub max_messages: u64 = 100
     /// Jobs of one session that wait for their answer.
@@ -169,6 +173,8 @@ priv struct Session<M> {
     html: str
     version: u64 = 0
     streams: u64 = 0
+    /// Whether it ever had a stream. A browser opens one as soon as the page is there.
+    met: bool = false
     idle_since: u64
 }
 
@@ -231,7 +237,6 @@ priv fn put_store<M: std.Portable + std.Storable>(held: std.sync.Mutex<Option<St
 priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
         .Open { sid, url, addr, cookie } => {
-            if s.sessions.len() >= s.limits.max_sessions { return .Full }
             if addr != "" {
                 let open: u64 = 0
                 for one in s.sessions.values_view() { if one.addr == addr { open += 1 } }
@@ -243,6 +248,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             Live.recognise(mut model, cookie)
             Live.start(mut model, mut fx)
             if !Live.visit(mut model, at, mut fx) { return .NotFound }
+            if !make_room<M>(mut s) { return .Full }
             s.sessions.insert(sid.clone(), Session { model, addr: addr.clone(), title: "", html: "", idle_since: s.now_ms })
             let i = s.sessions.index_of_opt(sid) ?? return .Full
             let others = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
@@ -253,7 +259,9 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
         .Connect(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
             let all = s.sessions.values_view_mut()
+            if all[i].streams >= s.limits.max_streams { return .TooMany }
             all[i].streams += 1
+            all[i].met = true
             let style: Option<str> = if all[i].kept { .Some(all[i].model.style()) } else { .None }
             .Latest(Update { sid: sid.clone(), version: all[i].version, title: .Some(all[i].title.clone()), style, change: .Full(all[i].html.clone()) })
         }
@@ -371,10 +379,10 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             for i in 0..s.sessions.len() {
                 let one = s.sessions.values_view()[i]
                 if one.uploads.len() == 0 { continue }
-                let gone = one.streams == 0 && now_ms - one.idle_since >= idle_ms
-                if gone || now_ms - one.touched >= UPLOAD_IDLE_MS { drop_uploads<M>(mut s, i) }
+                let gone = one.streams == 0 && now_ms.saturating_sub(one.idle_since) >= idle_ms
+                if gone || now_ms.saturating_sub(one.touched) >= UPLOAD_IDLE_MS { drop_uploads<M>(mut s, i) }
             }
-            s.sessions.retain { _, one => one.streams > 0 || now_ms - one.idle_since < idle_ms }
+            s.sessions.retain { _, one => one.streams > 0 || now_ms.saturating_sub(one.idle_since) < idle_ms }
             let sent: Vec<Sent<Msg>> = []
             let changed: Vec<u64> = []
             let all = s.sessions.values_view_mut()
@@ -388,6 +396,24 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             .Updates(settle<M, Msg>(mut s, move sent, move changed))
         }
     }
+}
+
+/// Makes room for one more session. Without this, a single client that only asks for pages would keep everyone
+/// else out for as long as a session is kept.
+priv fn make_room<M>(mut s: Store<M>) -> bool {
+    if s.sessions.len() < s.limits.max_sessions { return true }
+    let oldest: Option<u64> = .None
+    let all = s.sessions.values_view()
+    for i in 0..all.len() {
+        if all[i].met || all[i].waiting.len() > 0 { continue }
+        if oldest is .Some(o) && all[o].idle_since <= all[i].idle_since { continue }
+        oldest = .Some(i)
+    }
+    let i = oldest ?? return false
+    drop_uploads<M>(mut s, i)
+    let sid = s.sessions.keys_view()[i].clone()
+    let _ = s.sessions.remove(sid)
+    true
 }
 
 /// Whether session `i` already carried out the message with this number. One that was refused changed

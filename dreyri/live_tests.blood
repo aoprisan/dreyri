@@ -122,9 +122,12 @@ test "sessions are capped, and expire once their stream is gone" {
     provide { TApp.Live(small()) } {
         let _ = Runtime.run(.Tick(1000))
         let _ = Runtime.run(.Open { sid: "a", url: "/" })
-        let _ = Runtime.run(.Open { sid: "b", url: "/" })
-        assert Runtime.run(.Open { sid: "c", url: "/" }) == .Full
         let _ = Runtime.run(.Connect("a"))
+        let _ = Runtime.run(.Open { sid: "b", url: "/" })
+        let _ = Runtime.run(.Connect("b"))
+        assert Runtime.run(.Open { sid: "c", url: "/" }) == .Full
+        let _ = Runtime.run(.Leave("b"))
+        assert Runtime.run(.Open { sid: "c", url: "/" }) == .Full
         let .Updates(first) = Runtime.run(.Tick(1200)) else { fail_test(); return }
         assert first.len() == 1 && first[0].sid == "a" && html_of("a").contains("&lt;b&gt; 10")
         assert send("b", ADD) == .Gone
@@ -134,6 +137,34 @@ test "sessions are capped, and expire once their stream is gone" {
         let _ = Runtime.run(.Leave("a"))
         let _ = Runtime.run(.Tick(1400))
         assert Runtime.run(.Connect("a")) == .Gone
+    }
+}
+
+test "a page that nobody looks at makes room for a new one" {
+    provide { SApp.Live(Store.with_limits<Site>(Limits { max_sessions: 3 })) } {
+        let _ = Runtime.run(.Tick(1000))
+        let _ = Runtime.run(.Open { sid: "tab", url: "/" })
+        let _ = Runtime.run(.Connect("tab"))
+        let _ = Runtime.run(.Open { sid: "old", url: "/" })
+        let _ = Runtime.run(.Tick(2000))
+        let _ = Runtime.run(.Open { sid: "young", url: "/" })
+        // A page that doesn't exist takes no place.
+        assert Runtime.run(.Open { sid: "x", url: "/nope" }) == .NotFound
+        assert Runtime.run(.Connect("old")) is .Latest(_)
+        assert Runtime.run(.Open { sid: "new", url: "/" }) is .Page { .. }
+        assert Runtime.run(.Connect("young")) == .Gone
+        assert Runtime.run(.Connect("new")) is .Latest(_)
+        assert Runtime.run(.Open { sid: "x", url: "/" }) == .Full
+    }
+}
+
+test "a session has only so many streams" {
+    provide { TApp.Live(Store.with_limits<T>(Limits { max_streams: 2 })) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        for _ in 0..2 { assert Runtime.run(.Connect("a")) is .Latest(_) }
+        assert Runtime.run(.Connect("a")) == .TooMany
+        let _ = Runtime.run(.Leave("a"))
+        assert Runtime.run(.Connect("a")) is .Latest(_)
     }
 }
 

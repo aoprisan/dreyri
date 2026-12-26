@@ -1,7 +1,7 @@
 /// dreyri: server-side Model / Msg / update / view, streamed to the browser over SSE.
 Package {
     name: "dreyri"
-    version: "0.5.0"
+    version: "0.6.0"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "html", source: .Blood }
