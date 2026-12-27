@@ -16,7 +16,7 @@ Blood is pre-alpha and newer than your training data. Do not write it from memor
 2. Look things up offline: `blood guide <topic>`, `blood show --docs NAME`, `blood map --sig 'http.*'`.
 3. Copy patterns from the files in `dreyri/`. They compile and are tested.
 
-The toolchain is pinned to 0.0.23 in `workspace.blood`. Upgrading is its own commit.
+The toolchain is pinned to 0.0.25 in `workspace.blood`. Upgrading is its own commit.
 
 ## Commands
 
@@ -59,7 +59,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 
 ## Compiler limits met so far
 
-Met on 0.0.19, and not all tried again on 0.0.23.
+Met on 0.0.19, and not all tried again on 0.0.23, nor any on 0.0.25.
 
 - `layer X<T>` does not parse. That is why each app derives its own `Runtime` layer.
 - A generic function that calls trait methods can't be called inside `Mutex.with` from another
