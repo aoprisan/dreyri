@@ -2,7 +2,7 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
-## Unreleased
+## 0.9.0
 
 For Blood 0.0.26. Version 0.8.0 does not compile with it.
 
