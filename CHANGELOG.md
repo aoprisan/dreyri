@@ -2,7 +2,7 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
-## Unreleased
+## 0.7.0
 
 For Blood 0.0.25.
 
@@ -15,6 +15,7 @@ For Blood 0.0.25.
 
 **When you upgrade**
 - Your app needs no changes, unless it provides `dreyri.Server` itself, as a test may. That now needs `dreyri.Downloads.None` next to it.
+- The browser script is new, so open tabs reload once.
 
 ## 0.6.0
 
