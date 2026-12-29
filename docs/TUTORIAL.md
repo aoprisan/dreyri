@@ -20,7 +20,7 @@ Package {
     version: "0.1.0"
     entry: "guestbook.main"
     deps: [
-        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", rev: "828dcaa9424f49696f171fc91390d3eb511038fc", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", rev: "c2576e40d00e5fe95203a3c5931caeedd0a14c8a", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
