@@ -119,7 +119,7 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             let api = fork { answer(lane) }
             defer std.tasks.Task.join_ok(move api)
             defer lane.close()
-            dreyri.serve_with(8084, lane, dreyri.Options { keep: "jobs.json", api: "/api", address_header: "X-Forwarded-For", api_calls_per_address: 4 })?
+            dreyri.serve_with(8084, lane, dreyri.Options { keep: "jobs.json", api: "/api", api_max_body: 3_000_000, address_header: "X-Forwarded-For", api_calls_per_address: 4 })?
         }
     }
 }

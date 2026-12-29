@@ -24,6 +24,10 @@ pub fn View.el<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], body: (mut 
 }
 
 /// `<tag attrs>text</tag>`, with `text` escaped.
+///
+/// `audio` and `video` elements with the same `data-dreyri-together` are versions of one recording: starting one stops
+/// the others and goes on at the same moment. A `button` or radio button with `("data-dreyri-plays", ID)` changes to the
+/// element with that id, without a message to the server.
 pub fn View.leaf<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], text: str) {
     v.buf.element(tag, attrs, text)
 }

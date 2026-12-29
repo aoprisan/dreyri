@@ -304,7 +304,38 @@ pub const CLIENT_JS: str = r##"(() => {
     e.preventDefault();
     send(el.dataset.dreyriClick, [], null, "dreyriOnce" in el.dataset ? hold([el]) : null);
   });
+  // Audio and video with the same `data-dreyri-together` are versions of one recording: only one of them
+  // plays, and it goes on where the one used last had got to, just as loud. A radio button or a button with
+  // `data-dreyri-plays`, the id of one of them, changes to that one.
+  const used = new Map();
+  function take(el) {
+    const group = el.dataset.dreyriTogether, from = used.get(group);
+    used.set(group, el);
+    if (from && from !== el && from.isConnected) {
+      el.volume = from.volume;
+      el.muted = from.muted;
+      el.playbackRate = from.playbackRate;
+      el.currentTime = from.currentTime;
+    }
+    for (const other of document.querySelectorAll("[data-dreyri-together]")) if (other !== el && other.dataset.dreyriTogether === group) other.pause();
+  }
+  // These events don't bubble. Whoever moves one that rests means that place.
+  document.addEventListener("play", (e) => { if ("dreyriTogether" in e.target.dataset) take(e.target); }, true);
+  document.addEventListener("seeking", (e) => { if ("dreyriTogether" in e.target.dataset) used.set(e.target.dataset.dreyriTogether, e.target); }, true);
+  function change(by) {
+    const to = document.getElementById(by.dataset.dreyriPlays);
+    if (!to || !("dreyriTogether" in to.dataset)) return;
+    const from = used.get(to.dataset.dreyriTogether), on = from && from.isConnected && !from.paused;
+    take(to);
+    if (on) to.play().catch(() => {}); // Refused, or changed again before it began.
+  }
+  document.addEventListener("click", (e) => {
+    const by = e.target.closest("button[data-dreyri-plays]");
+    if (by) change(by);
+  });
+
   document.addEventListener("change", (e) => {
+    if (e.target.matches("input[data-dreyri-plays]")) change(e.target);
     const el = e.target.closest("[data-dreyri-change]");
     if (el) send(el.dataset.dreyriChange, []);
   });

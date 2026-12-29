@@ -55,6 +55,7 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | A kept tab gets the style again when it connects, and sessions are dropped when the browser script changed | It never reloads, so it would keep the look and the script of the old version |
 | `Lane.new` starts to watch for the signal, also without `keep` | It comes before the `fork`. A thread that was there first would let the signal end the process |
 | When the stream ends for good, an empty message asks why, and only a 410 reloads the page | `EventSource` doesn't tell the status. Reloading while a proxy answers 502 would leave the tab on the proxy's error page |
+| Versions of one recording are switched in the browser script, by attributes | The server can't know the moment that is playing, and asking it would make a gap |
 | Scroll positions are kept per history entry, in the browser script | The browser puts them back before the page has come over the stream, so it only gets it right without a network in between |
 | Every update has a version | A browser that missed one opens a new stream, which starts with the full HTML |
 | SSE plus POST, not WebSocket | Reconnects by itself, works through ordinary proxies, and `http` ships the hub |
