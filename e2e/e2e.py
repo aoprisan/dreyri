@@ -60,6 +60,36 @@ def main():
             expect(b.locator("#count")).to_have_text("0")
             print("ok  clicks arrive in order, and tabs are independent")
 
+            # Outside of what the server renders, since only the browser script matters here. A silent WAV of 20 s,
+            # which the policy of the page would refuse, as it would the scripts of this check.
+            free = browser.new_context(bypass_csp=True); m = free.new_page()
+            m.on("pageerror", lambda e: errors.append(str(e)))
+            m.goto("http://localhost:8080"); expect(m.locator("#dreyri[data-online]")).to_be_visible()
+            m.evaluate("""() => {
+                const n = 160000, w = new DataView(new ArrayBuffer(44 + n)), text = (at, s) => [...s].forEach((c, i) => w.setUint8(at + i, c.charCodeAt(0)));
+                text(0, "RIFF"); w.setUint32(4, 36 + n, true); text(8, "WAVEfmt "); w.setUint32(16, 16, true); w.setUint16(20, 1, true); w.setUint16(22, 1, true);
+                w.setUint32(24, 8000, true); w.setUint32(28, 8000, true); w.setUint16(32, 1, true); w.setUint16(34, 8, true); text(36, "data"); w.setUint32(40, n, true);
+                for (let i = 44; i < 44 + n; i++) w.setUint8(i, 128);
+                let bytes = ""; for (const b of new Uint8Array(w.buffer)) bytes += String.fromCharCode(b);
+                const src = "data:audio/wav;base64," + btoa(bytes), box = document.createElement("div");
+                for (const [id, group] of [["one", "x"], ["two", "x"], ["three", "y"]]) box.innerHTML += `<audio id="${id}" data-dreyri-together="${group}" src="${src}"></audio>`;
+                box.innerHTML += '<input type="radio" name="r" id="to1" data-dreyri-plays="one"><input type="radio" name="r" id="to2" data-dreyri-plays="two"><button id="to3" data-dreyri-plays="one">1</button><button id="none" data-dreyri-plays="nowhere">?</button>';
+                document.body.append(box);
+            }""")
+            m.wait_for_function("[...document.querySelectorAll('audio')].every((a) => a.duration > 19)")
+            media = lambda: m.evaluate("Object.fromEntries([...document.querySelectorAll('audio')].map((a) => [a.id, [!a.paused, a.currentTime, a.volume]]))")
+            m.evaluate("async () => { one.volume = 0.5; one.currentTime = 5; await three.play(); await one.play(); }")
+            m.check("#to2"); m.wait_for_function("!two.paused && two.currentTime > 5.2")
+            now = media(); assert not now["one"][0] and now["three"][0] and now["two"][2] == 0.5 and now["two"][1] < 9, now
+            m.click("#to3"); m.wait_for_function("(t) => !one.paused && two.paused && one.currentTime > t", arg=now["two"][1])
+            m.evaluate("two.play()"); m.wait_for_function("one.paused && two.currentTime > 5.2")
+            # Resting ones change without a sound, and one that was moved by hand sets the place.
+            m.evaluate("two.pause()"); m.check("#to1"); now = media()
+            assert not now["one"][0] and not now["two"][0] and abs(now["one"][1] - now["two"][1]) < 0.05, now
+            m.evaluate("two.currentTime = 15"); m.wait_for_function("!two.seeking"); m.evaluate("one.play()"); m.wait_for_function("one.currentTime > 15")
+            m.click("#none"); free.close()
+            print("ok  versions of one recording take over from each other at the same moment")
+
             before = a.locator("#clock").inner_text()
             expect(a.locator("#clock")).not_to_have_text(before, timeout=4000)
             print("ok  the server pushes without a click")

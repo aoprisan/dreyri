@@ -2,6 +2,11 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
+## Next
+
+**Pages**
+- `audio` and `video` elements with the same `data-dreyri-together` act as versions of one recording, for example before and after: starting one stops the others and goes on at the same moment, just as loud. A button or radio button with `data-dreyri-plays`, the id of one of them, changes to that one.
+
 ## 0.9.0
 
 For Blood 0.0.26. Version 0.8.0 does not compile with it.
