@@ -11,8 +11,7 @@ blood new guestbook && cd guestbook
 ```
 
 Replace `package.blood` with this. Blood gives a package no access to the network, the clock or the
-disk until you grant it, which is what the `caps` and `grants` lines do. The `rev` is a commit of dreyri: v0.8.0 does not
-compile with Blood 0.0.26, and there is no newer release yet.
+disk until you grant it, which is what the `caps` and `grants` lines do.
 
 ```blood
 Package {
@@ -20,7 +19,7 @@ Package {
     version: "0.1.0"
     entry: "guestbook.main"
     deps: [
-        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", rev: "c2576e40d00e5fe95203a3c5931caeedd0a14c8a", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", tag: "v0.9.0", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
