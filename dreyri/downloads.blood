@@ -1,0 +1,127 @@
+/// Files that the API answers with. A handler only says which file. The server's thread reads it from the disk
+/// block by block, as fast as the client takes it, so a large one takes little memory and holds up nobody.
+namespace dreyri
+
+/// Bytes read at a time.
+priv const BLOCK: u64 = 65_536
+
+/// Marks an answer of `send_file` on its way from the handler to the server. No client ever sees it.
+priv const SEND_MARK: str = "X-Dreyri-Send-File"
+
+/// A file on its way. It is opened anew for each block, so that nothing stays open when a client goes away.
+@derive(std.Json)
+priv struct Sending {
+    path: str
+    len: u64
+    /// What tells the file from another one that takes its place.
+    inode: u64
+    dev: u64
+    changed: i64
+    at: u64 = 0
+    /// Ticks that passed before the first block. A client can leave before that, and nobody says so.
+    waited: u64 = 0
+    begun: bool = false
+}
+
+/// An answer for a handler of `Options.api`: the file at `path`, to be saved as `name`. It can have any size, while
+/// other answers are kept in memory as a whole. It only works in `Lane.run_api` and
+/// `Lane.run_reads`.
+///
+/// `path` must be a file, not a link or a folder. It is read while the client takes it, so leave it alone: when it is
+/// removed, or changes, the download breaks off, and the client can tell. `name` can be any text, such as what a
+/// client once called the file. Never make `path` from such text.
+pub fn send_file(path: str, name: str, content_type: str = "application/octet-stream") -> http.Response needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let s = std.sys.Fs.stat_fd(fd)?
+    if !(s.kind is .File) { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    let file = Sending { path: path.clone(), len: s.len, inode: s.inode, dev: s.dev, changed: s.modified.ns }
+    http.Response.text(200, std.json.encode<Sending>(file))
+        .with_content_type(content_type)
+        .with_header("Content-Disposition", disposition(name))
+        // What someone uploaded must not run as a page of this app.
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header(SEND_MARK, "1")
+}
+
+/// `attachment` with the name twice: in plain characters for old programs, and whole.
+priv fn disposition(name: str) -> str {
+    let plain = std.bytes.Bytes.new()
+    let whole = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(name) {
+        let safe = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95
+        if safe { whole.push_byte(c) } else { whole.push_byte(37); whole.push_hex(c.to_u64(), 2, std.enc.Case.Upper) }
+        // One `_` for each character that takes several bytes.
+        if safe || c == 32 { plain.push_byte(c) } else if c < 128 || c >= 192 { plain.push_byte(95) }
+    }
+    "attachment; filename=\"${plain.to_str() ?? ""}\"; filename*=UTF-8''${whole.to_str() ?? ""}"
+}
+
+/// Turns an answer of `send_file` into a stream. Others stay as they are.
+priv fn begin_download(lane: Lane, conn: http.ConnId, mut value: http.Outcome) {
+    let .Reply(res) = value else { return }
+    if res.header(SEND_MARK) is .None { return }
+    let .Text(body) = res.body else { return }
+    let file = std.json.decode<Sending>(body) catch { std.json.Bad { .. } => return }
+    let head = try {
+        let head = http.ResponseHead.new(res.status).with_content_type(res.content_type)?
+        for line in res.headers.split("\r\n") {
+            let at = line.find(":") ?? continue
+            let field = line[0..at].clone()
+            if field != SEND_MARK { head = head.with_added_header(field, line[at + 1..line.len()].trim())? }
+        }
+        head
+    } catch { e => { value = .Reply(http.Response.text(500, "a header of this file cannot be sent: $e")); return } }
+    let id = conn.raw()
+    std.sync.Mutex.with(lane.sending, { mut all => all.insert(id, file.clone()) })
+    value = .Pull { head, flight: http.FlightId.new(id) }
+}
+
+/// The files on their way, as the HTTP server sees them. `serve_with` provides it.
+pub service Downloads default Downloads.None {
+    /// The next block for connection `conn`.
+    fn next(conn: u64, mut out: std.bytes.Bytes) -> http.PullStep
+    fn stop(conn: u64)
+}
+
+pub layer dreyri.Downloads.None: Downloads {
+    fn next(_conn: u64, mut _out: std.bytes.Bytes) -> http.PullStep { .Abort }
+    fn stop(_conn: u64) {}
+}
+
+priv layer DownloadsOn(lane: view Lane): Downloads needs { std.sys.Fs } {
+    fn next(conn: u64, mut out: std.bytes.Bytes) -> http.PullStep {
+        let file = std.sync.Mutex.with(lane.sending, { mut all => all.get_cloned(conn) }) ?? return .Abort
+        if file.at >= file.len { return .Done }
+        let block = read_block(file) catch { std.sys.IoError { .. } => return .Abort }
+        file.at = file.at.saturating_add(block.len())
+        file.begun = true
+        out.push_bytes(block)
+        std.sync.Mutex.with(lane.sending, { mut all => all.insert(conn, file.clone()) })
+        .More
+    }
+    fn stop(conn: u64) { let _ = std.sync.Mutex.with(lane.sending, { mut all => all.remove(conn) }) }
+}
+
+/// Fails when it is no longer the same file, or shorter: half of one and half of another must not look whole.
+priv fn read_block(file: Sending) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file.path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let s = std.sys.Fs.stat_fd(fd)?
+    if s.inode != file.inode || s.dev != file.dev || s.len != file.len || s.modified.ns != file.changed {
+        fail std.sys.IoError { kind: .Invalid, path: file.path.clone() }
+    }
+    std.sys.Fs.read_exact_at(fd, file.at, std.num.min(BLOCK, file.len.saturating_sub(file.at)))?
+}
+
+priv fn downloads(lane: Lane) -> u64 { std.sync.Mutex.with(lane.sending, { mut all => all.len() }) }
+
+/// Forgets the files whose client left before the first block. The first one is read in the turn of the server's
+/// loop in which the download begins, so after two ticks nobody waits for it.
+priv fn forget_unsent(lane: Lane) {
+    std.sync.Mutex.with(lane.sending, { mut all =>
+        let list = all.values_view_mut()
+        for one in mut list { one.waited = one.waited.saturating_add(1) }
+        all.retain { _, one => one.begun || one.waited < 3 }
+    })
+}

@@ -143,5 +143,12 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - `Options.lang`, and choices in `select` and radio buttons follow the model after the user has touched them.
 - Done when: a browser check floods a server, and open tabs and new ones still work.
 
+# Next
+
+## 18. Downloads (done)
+- `send_file` answers an API call with a file of any size from the disk, without holding it in memory.
+- Done when: a browser check downloads 200 MB in several clients at a time while the page still answers, and sees that
+  a download breaks off when its file goes.
+
 ## Not planned
 An ORM, accounts as part of dreyri (`examples/tickets` shows how an app has them) or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

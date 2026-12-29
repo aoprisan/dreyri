@@ -2,6 +2,17 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
+## Unreleased
+
+For Blood 0.0.25.
+
+**Files**
+- `dreyri.send_file(path, name)` is an answer for a handler of the API: a file of any size, read from the disk as the client takes it. Before, an API could only send what fits in memory.
+- A stop waits for downloads as it does for calls, for up to ten seconds.
+
+**When you upgrade**
+- Your app needs no changes, unless it provides `dreyri.Server` itself, as a test may. That now needs `dreyri.Downloads.None` next to it.
+
 ## 0.6.0
 
 For Blood 0.0.23.

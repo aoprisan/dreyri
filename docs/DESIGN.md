@@ -263,6 +263,20 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
 - **Next to the queue of messages, not in it**, so a click during a long upload arrives at once. The form's
   message joins the queue when its files are there: it can arrive after clicks that came later.
 
+## Files that the API sends
+
+- **A handler answers with `send_file`, and the server's thread reads the file.** An answer goes from the handler to the
+  server in one piece, so without this a file of 200 MB would be in memory as a whole. The answer only carries the
+  path, under a header that the server takes off, as `X-Sendfile` does in other servers.
+- **64 KB at a time, and only when the client has taken what came before.** Reading that much from the disk is quick
+  enough for the thread that serves the pages, and a slow client takes no memory.
+- **The file is opened anew for each block.** So nothing stays open when a client leaves. Each time the inode, size and time
+  have to be those of the start. Otherwise the download breaks off, because half of one file and half of
+  another must not look whole.
+- **It is always saved, never shown** (`attachment` and `nosniff`), so what someone uploaded doesn't run as a page.
+- Blood sends it in chunks, without its size: browsers show how much has come, but not how much is left. Asking for a
+  part of a file (`Range`) isn't there, so a download that broke off starts anew.
+
 ## A flood of pages
 
 Asking for a page opens a session, and one without a stream is kept for 30 s. So a single client took all 10,000

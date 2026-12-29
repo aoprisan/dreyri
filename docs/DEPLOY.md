@@ -197,8 +197,11 @@ session waits for. A file that `Work` moves should stay on the same disk, or mov
 By default a file has at most 10 MB, and all that wait together 1 GB: see `Limits.max_upload` and
 `max_uploads_in_all`. The proxy needs no change, because files come in pieces of 256 KB.
 
-What someone uploads can be anything, whatever its name says. If you serve such files, do it from another
-domain, or a page among them can act as your app.
+What someone uploads can be anything, whatever its name says. To give such a file back, answer an API call with
+`dreyri.send_file`. The browser then saves it and never opens it as a page of your app. If you serve such files in another way,
+do it from another domain, or a page among them can act as your app.
+
+A stop waits up to ten seconds for downloads, and then breaks them off.
 
 ## Backups
 

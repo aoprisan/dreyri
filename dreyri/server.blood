@@ -52,7 +52,7 @@ priv struct Streams { by_conn: Map<u64, str> }
 priv fn streams_new() -> std.sync.Mutex<Streams> { std.sync.Mutex.new(Streams { by_conn: Map.new() }) }
 
 /// Serves the app in `Runtime` at `/` and every path below it, except `/_dreyri/`.
-pub layer Server(options: view Options): http.Exchange needs { Runtime, http.SseHub, std.sys.Random, std.sys.Fs } {
+pub layer Server(options: view Options): http.Exchange needs { Runtime, http.SseHub, Downloads, std.sys.Random, std.sys.Fs } {
     let streams: std.sync.Mutex<Streams> = streams_new()
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -121,7 +121,10 @@ pub layer Server(options: view Options): http.Exchange needs { Runtime, http.Sse
         }
     }
 
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { Downloads.next(meta.conn_id.raw(), mut out) }
+
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        Downloads.stop(meta.conn_id.raw())
         let sid = std.sync.Mutex.with(streams, { mut s => s.by_conn.remove(meta.conn_id.raw()) })
         if sid is .Some(id) { let _ = Runtime.run(.Leave(id.clone())) }
     }
@@ -134,6 +137,7 @@ priv layer Push(lane: view Lane): http.Ticker needs { Runtime, http.SseHub, std.
         // The loop already called `drain_into` in this turn, and the next one can be a second away.
         hand_out(lane)
         remove_dropped()
+        forget_unsent(lane)
         if may_stop(lane, now_ms) { .Stop } else { .Continue }
     }
 }
@@ -203,7 +207,7 @@ pub fn serve(port: u16, options: Options = Options {}) needs { Runtime, std.sys.
 pub fn serve_with(port: u16, lane: Lane, options: Options = Options {}) needs { Runtime, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     if options.keep != "" { load_sessions(options.keep)? }
     if options.uploads != "" { open_folder(options.uploads)? }
-    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), Server(options), Push(lane), OnLane(lane, options), http.PipeLane.None } {
+    provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), DownloadsOn(lane), Server(options), Push(lane), OnLane(lane, options), http.PipeLane.None } {
         http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000), drain_ms: 500 })?
         if options.keep != "" {
             settle_jobs(lane)

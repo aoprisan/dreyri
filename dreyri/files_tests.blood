@@ -157,7 +157,7 @@ test "pieces end up in one file on the disk, and the file is removed afterwards"
         open_folder("up")?
         // What a crash left is gone, and what isn't dreyri's stays.
         assert std.sys.Fs.exists("up/mine.txt")? && !std.sys.Fs.exists("up/dreyri-old.upload")?
-        provide { Server(Options { uploads: "up" }) } {
+        provide { Downloads.None, Server(Options { uploads: "up" }) } {
             open("a")
             assert post_piece("a", "1 0 11", "hello ") == 204
             assert post_piece("a", "1 6 11", "world") == 204
@@ -171,6 +171,6 @@ test "pieces end up in one file on the disk, and the file is removed afterwards"
             remove_dropped()
             assert !std.sys.Fs.exists(path)?
         }
-        provide { Server(Options {}) } { assert post_piece("a", "3 0 1", "x") == 404 }
+        provide { Downloads.None, Server(Options {}) } { assert post_piece("a", "3 0 1", "x") == 404 }
     }
 }

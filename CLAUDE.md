@@ -34,6 +34,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/lane.blood` | `Work` and `Lane`: jobs for another thread, and the way back |
 | `dreyri/api.blood` | The REST API next to the pages: `Lane.run_api`, `Lane.run_reads`, `publish`, `Held`, limits |
 | `dreyri/files.blood` | Files that come with a form: pieces, limits, removal |
+| `dreyri/downloads.blood` | `send_file`: files that the API answers with, sent from the disk in blocks |
 | `dreyri/view.blood` | `View`: escaped HTML plus typed messages on elements |
 | `dreyri/url.blood` | `Url`, and matching it against patterns such as `/notes/{id}` |
 | `dreyri/diff.blood` | `changes`: a patch from the old HTML to the new, and its JSON |
