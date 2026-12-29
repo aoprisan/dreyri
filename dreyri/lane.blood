@@ -24,6 +24,8 @@ pub struct Lane {
     priv reads: std.sync.Channel<Waiting>
     priv answers: http.OffloadQueue<http.Outcome>
     priv api: std.sync.Mutex<Calls>
+    /// Files on their way to a client, by `ConnId.raw()`: see `send_file`.
+    priv sending: std.sync.Mutex<Map<u64, Sending>>
     /// Published on other threads.
     priv posts: std.sync.Channel<Post>
     priv group: std.sync.Mutex<Group>
@@ -44,6 +46,7 @@ pub fn Lane.new() -> Lane needs { std.sys.Signals } {
         reads: std.sync.Channel.new<Waiting>(0)
         answers: http.OffloadQueue.new<http.Outcome>(http.OffloadOptions { max_in_flight: MAX_CALLS })
         api: std.sync.Mutex.new<Calls>(Calls { from: Map.new() })
+        sending: std.sync.Mutex.new<Map<u64, Sending>>(Map.new())
         posts: std.sync.Channel.new<Post>(0)
         group: std.sync.Mutex.new<Group>(Group {})
         wake: std.sync.Mutex.new<Option<http.OffloadWake>>(.None)
@@ -52,7 +55,7 @@ pub fn Lane.new() -> Lane needs { std.sys.Signals } {
 }
 
 pub fn Lane.release(move lane: Lane) needs { std.sys.Signals } {
-    let Lane { jobs, done, calls, reads, answers, api, posts, group, wake, stop } = move lane
+    let Lane { jobs, done, calls, reads, answers, api, sending, posts, group, wake, stop } = move lane
     match std.sync.Mutex.into_inner(move stop) { .Some(w) => { let _ = try w.close() }, .None => () }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move done)
@@ -61,6 +64,7 @@ pub fn Lane.release(move lane: Lane) needs { std.sys.Signals } {
     reads.close_drain({ move w => drop_waiting(move w) })
     answers.close_drain({ move r => drop_result(move r) })
     let _ = std.sync.Mutex.into_inner(move api)
+    let _ = std.sync.Mutex.into_inner(move sending)
     let _ = std.sync.Mutex.into_inner(move group)
     release_wake(std.sync.Mutex.into_inner(move wake))
 }

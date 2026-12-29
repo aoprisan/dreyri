@@ -176,7 +176,7 @@ priv fn from_other_site(req: http.Request) -> bool {
 /// Gives the finished calls to the server.
 priv fn take_replies(lane: Lane, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
     let n = lane.answers.drain_into(mut out)
-    if n > 0 { for one in out { forget(lane, one.conn) } }
+    if n > 0 { for one in mut out { forget(lane, one.conn); begin_download(lane, one.conn, mut one.value) } }
     n
 }
 
@@ -234,7 +234,7 @@ priv fn take_some_posts(lane: Lane) needs { Runtime, http.SseHub, std.sys.Clock 
 }
 
 /// Whether the server can stop now: once it was asked to, new calls are refused, and those that wait or run get
-/// ten seconds. Blood would cut them off without an answer. A second signal stops at once.
+/// ten seconds, and so do downloads. Blood would cut them off without an answer. A second signal stops at once.
 priv fn may_stop(lane: Lane, now_ms: u64) -> bool needs { std.sys.Signals } {
     let asked = stopping(lane)
     let (since, before) = std.sync.Mutex.with(lane.api, { mut a =>
@@ -243,5 +243,5 @@ priv fn may_stop(lane: Lane, now_ms: u64) -> bool needs { std.sys.Signals } {
         (a.stopping, old is .Some(_))
     })
     let start = since ?? return false
-    (asked && before) || lane.answers.in_flight() == 0 || now_ms.saturating_sub(start) >= CALLS_MS
+    (asked && before) || (lane.answers.in_flight() == 0 && downloads(lane) == 0) || now_ms.saturating_sub(start) >= CALLS_MS
 }

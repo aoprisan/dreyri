@@ -1,0 +1,133 @@
+namespace dreyri
+
+/// Asks for `path` as a handler would, and hands the answer to the server. `false` when it is no download.
+priv fn begin(lane: Lane, n: u64, path: str) -> bool needs { std.sys.Fs } {
+    let value: http.Outcome = .Reply(send_file(path, "a.bin") catch { std.sys.IoError { .. } => return false })
+    begin_download(lane, conn(n), mut value)
+    let is_file = value is .Pull { .. }
+    drop_outcome(move value)
+    is_file
+}
+
+/// What a client gets, and whether it is all of it.
+priv fn take(n: u64) -> (Vec<u8>, bool) needs { Downloads } {
+    let out = std.bytes.Bytes.new()
+    loop {
+        match Downloads.next(conn(n).raw(), mut out) {
+            .More | .Wait => {}
+            .Done => return (std.bytes.Bytes.into_vec(move out), true)
+            .Abort => return (std.bytes.Bytes.into_vec(move out), false)
+        }
+    }
+}
+
+priv fn bytes_of(n: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..n { out.push((i % 251).to_u8()) }
+    out
+}
+
+test "a file arrives whole, whatever its size" {
+    provide { std.sys.Signals.Test, std.sys.MemFs() } {
+        let lane = Lane.new()
+        defer lane.release()
+        provide { DownloadsOn(lane) } {
+            for n in [0u64, 1, BLOCK - 1, BLOCK, BLOCK + 1, 3 * BLOCK + 7] {
+                let file = bytes_of(n)
+                std.sys.Fs.write("f", file)?
+                assert begin(lane, n, "f")
+                let (got, whole) = take(n)
+                assert whole && got == file
+                Downloads.stop(conn(n).raw())
+            }
+            assert downloads(lane) == 0
+            assert take(9) == ([], false)
+        }
+    }
+}
+
+test "a file that changes or goes breaks the download off" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Signals.Test } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("f")?
+        let lane = Lane.new()
+        defer lane.release()
+        provide { DownloadsOn(lane) } {
+            for n in 0u64..3 {
+                std.sys.Fs.write(path, bytes_of(3 * BLOCK))?
+                assert begin(lane, n, path)
+                let out = std.bytes.Bytes.new()
+                assert Downloads.next(conn(n).raw(), mut out) is .More
+                if n == 0 { std.sys.Fs.remove(path)? }
+                // Another file of the same size takes its place.
+                if n == 1 { std.sys.Fs.write(path, bytes_of(3 * BLOCK))? }
+                if n == 2 { std.sys.Fs.write(path, bytes_of(BLOCK))? }
+                assert take(n) == ([], false)
+            }
+        }
+    }
+}
+
+test "only a file is sent, not a link, a folder or nothing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.Fs.write(tmp.join("f")?, [1u8])?
+        std.sys.Fs.symlink(tmp.join("f")?, tmp.join("link")?)?
+        assert (try send_file(tmp.join("f")?, "x")).is_ok()
+        assert (try send_file(tmp.join("link")?, "x")).is_err()
+        assert (try send_file(tmp.join("none")?, "x")).is_err()
+        assert (try send_file(tmp.path(), "x")).is_err()
+    }
+}
+
+test "any name fits in the header" {
+    assert disposition("Side A.wav") == "attachment; filename=\"Side A.wav\"; filename*=UTF-8''Side%20A.wav"
+    assert disposition("ä\"/\\\r\nX: y") == "attachment; filename=\"______X_ y\"; filename*=UTF-8''%C3%A4%22%2F%5C%0D%0AX%3A%20y"
+    assert disposition("") == "attachment; filename=\"\"; filename*=UTF-8''"
+}
+
+test "other answers stay as they are, and nobody waits for a client that left" {
+    provide { std.sys.Signals.Test, std.sys.MemFs() } {
+        let lane = Lane.new()
+        defer lane.release()
+        for bad in ["", "{}", "{\"path\":\"f\"}"] {
+            let value: http.Outcome = .Reply(http.Response.text(200, bad.clone()).with_header(SEND_MARK, "1"))
+            begin_download(lane, conn(1), mut value)
+            assert value is .Reply(_)
+            drop_outcome(move value)
+        }
+        assert downloads(lane) == 0
+
+        std.sys.Fs.write("f", bytes_of(2 * BLOCK))?
+        assert begin(lane, 1, "f") && begin(lane, 2, "f")
+        provide { DownloadsOn(lane) } {
+            let out = std.bytes.Bytes.new()
+            assert Downloads.next(conn(2).raw(), mut out) is .More
+        }
+        forget_unsent(lane)
+        assert downloads(lane) == 2
+        for _ in 0..5 { forget_unsent(lane) }
+        // The slow client keeps its place.
+        assert downloads(lane) == 1
+        provide { DownloadsOn(lane) } { assert take(2).1 }
+    }
+}
+
+test "headers that the handler adds go along, and the mark doesn't" {
+    provide { std.sys.Signals.Test, std.sys.MemFs() } {
+        let lane = Lane.new()
+        defer lane.release()
+        std.sys.Fs.write("f", [1u8])?
+        let value: http.Outcome = .Reply(send_file("f", "a", "audio/flac")?.with_header("Cache-Control", "no-store"))
+        begin_download(lane, conn(1), mut value)
+        match move value {
+            .Pull { head, .. } => {
+                assert head.content_type() == .Some("audio/flac") && head.header("Cache-Control") == .Some("no-store")
+                assert head.header("Content-Disposition") is .Some(_) && head.header(SEND_MARK) is .None
+            }
+            other => { drop_outcome(move other); assert false }
+        }
+    }
+}

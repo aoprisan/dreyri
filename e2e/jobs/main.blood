@@ -2,7 +2,7 @@
 namespace jobs
 
 @derive(Default, std.Json)
-pub struct Page { clicks: u64, note: str, ticking: bool }
+pub struct Page { clicks: u64, at: u64, note: str, ticking: bool }
 
 @derive(std.Json)
 pub enum Msg {
@@ -19,20 +19,29 @@ impl dreyri.Live<Msg> for Page {
 
     fn start(mut _m: Page, mut fx: dreyri.Effects<Msg>) { fx.subscribe("clicks") }
 
+    fn visit(mut m: Page, url: dreyri.Url, mut _fx: dreyri.Effects<Msg>) -> bool {
+        if url.path == "/" { m.at = 0; return true }
+        let .Some(p) = url.at("/at/{n}") else { return false }
+        m.at = std.num.parse_u64(p.get("n")) ?? return false
+        true
+    }
+
     fn update(mut m: Page, msg: Msg, _input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
         match msg {
             .Click => m.clicks = m.clicks.saturating_add(1)
             .Start(job) => { m.note = "waiting"; fx.ask(Msg.Start { job: job.clone() }, Msg.Failed) }
             .Later => { m.note = "waiting"; m.ticking = true }
-            .Answer(text) => m.note = text.clone()
+            .Answer(text) => { m.note = text.clone(); if text == "go is done" { fx.go("/at/1") } }
             .Failed => m.note = "failed"
         }
     }
 
     fn view(m: Page, mut v: dreyri.View<Msg>) {
         v.button([("id", "click")], "+", Msg.Click)
-        for job in ["slow", "long", "quick", "bad"] { v.button([("id", job.clone())], job, Msg.Start { job: job.clone() }) }
+        for job in ["slow", "long", "quick", "bad", "go"] { v.button([("id", job.clone())], job, Msg.Start { job: job.clone() }) }
         v.button([("id", "later")], "later", Msg.Later)
+        v.link([("id", "two")], "/at/2", "two")
+        v.leaf("p", [("id", "at")], "${m.at}")
         v.leaf("p", [("id", "clicks")], "${m.clicks}")
         v.leaf("p", [("id", "note")], m.note)
         // Choices that the server makes: whether the number of clicks is even.
@@ -64,11 +73,15 @@ priv fn sleep(ns: u64) {
     never.close()
 }
 
-/// `POST /api/click/{ms}` takes that long, and then counts as a click in every tab.
-priv layer Api: http.App needs { dreyri.Topics } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Post, "/api/click/{ms}", 0)? }
+/// `POST /api/click/{ms}` takes that long, and then counts as a click in every tab. `GET /api/file` sends `file.bin`.
+priv layer Api: http.App needs { dreyri.Topics, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Post, "/api/click/{ms}", 0)?
+        b.add(.Get, "/api/file", 1)?
+    }
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(res) { return move res }
+        if req.route_id == 1 { return dreyri.send_file("file.bin", "Seite \"1\" ä.bin") catch { std.sys.IoError { .. } => http.Response.status(404) } }
         let ms = std.text.parse_u64(req.param(0) ?? "") ?? 0
         if ms > 20_000 { return http.Response.status(422) }
         if ms > 0 { sleep(ms.saturating_mul(1_000_000)) }
@@ -77,7 +90,7 @@ priv layer Api: http.App needs { dreyri.Topics } {
     }
 }
 
-priv fn answer(lane: dreyri.Lane) {
+priv fn answer(lane: dreyri.Lane) needs { std.sys.Fs } {
     provide { dreyri.Topics.On(lane), Api } { let _ = try lane.run_api() }
 }
 
@@ -86,7 +99,7 @@ priv layer Worker: dreyri.Work {
         let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
         let .Start(name) = msg else { return .None }
         if name == "bad" { return .None }
-        if name == "slow" { sleep(2_000_000_000) }
+        if name == "slow" || name == "go" { sleep(2_000_000_000) }
         if name == "long" { sleep(8_000_000_000) }
         .Some(std.json.encode<Msg>(Msg.Answer { text: "$name is done" }))
     }

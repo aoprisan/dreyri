@@ -28,7 +28,7 @@ pub trait Live<Msg> {
     fn start(mut _m: Self, mut _fx: Effects<Msg>) {}
     /// Goes to a page: after `start`, and each time the tab follows a `View.link` or goes back. Answer
     /// whether the page exists, and change nothing when it doesn't. An app has one page unless it
-    /// writes this.
+    /// writes this. It also runs for `Effects.go`.
     fn visit(mut _m: Self, url: Url, mut _fx: Effects<Msg>) -> bool { url.path == "/" }
     /// Runs about once a second. Return `true` to render again: this is server push.
     fn tick(mut _m: Self, mut _fx: Effects<Msg>) -> bool { false }
@@ -172,6 +172,8 @@ priv struct Session<M> {
     title: str
     html: str
     version: u64 = 0
+    /// The last `Effects.go`, until the user goes elsewhere: a tab that was offline still has to hear of it.
+    go: Option<NewAddress> = .None
     streams: u64 = 0
     /// Whether it ever had a stream. A browser opens one as soon as the page is there.
     met: bool = false
@@ -252,6 +254,9 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             s.sessions.insert(sid.clone(), Session { model, addr: addr.clone(), title: "", html: "", idle_since: s.now_ms })
             let i = s.sessions.index_of_opt(sid) ?? return .Full
             let others = settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i])
+            // The tab has seen no other page yet, so there is none to go back to.
+            let opened = s.sessions.values_view_mut()
+            if opened[i].go is .Some(to) { opened[i].go = .Some(NewAddress { replace: true, ..to.clone() }) }
             others.retain { u => u.sid != sid }
             let one = s.sessions.values_view()[i]
             .Page { title: one.title.clone(), style: one.model.style(), html: one.html.clone(), others }
@@ -263,7 +268,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             all[i].streams += 1
             all[i].met = true
             let style: Option<str> = if all[i].kept { .Some(all[i].model.style()) } else { .None }
-            .Latest(Update { sid: sid.clone(), version: all[i].version, title: .Some(all[i].title.clone()), style, change: .Full(all[i].html.clone()) })
+            .Latest(Update { sid: sid.clone(), version: all[i].version, title: .Some(all[i].title.clone()), style, go: all[i].go.clone(), change: .Full(all[i].html.clone()) })
         }
         .Leave(sid) => {
             let i = s.sessions.index_of_opt(sid) ?? return .Gone
@@ -300,6 +305,7 @@ priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<
             let fx: Effects<Msg> = Effects {}
             if !Live.visit(mut all[i].model, at, mut fx) { return .NotFound }
             if number > 0 { all[i].last = number }
+            all[i].go = .None
             .Updates(settle<M, Msg>(mut s, sent_by<Msg>(i, move fx), [i]))
         }
         .Upload { sid, piece: p } => {
@@ -429,11 +435,16 @@ priv fn may_send<M>(mut s: Store<M>, i: u64) -> bool {
     true
 }
 
+/// Bytes in a path of `Effects.go`: as much as the browser can post to `/_dreyri/visit`.
+priv const MAX_PATH: u64 = 8 * 1024
+
 /// Carries out `sent`, in order, then renders each session in `changed` or reached by a message.
 /// Answers with an update for each whose HTML or title is different.
 priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move sent: Vec<Sent<Msg>>, move changed: Vec<u64>, most: u64 = MAX_PUBLISHED) -> Vec<Update> {
     let dirty = Vec.filled<bool>(s.sessions.len(), false)
     for i in changed { dirty[i] = true }
+    let moves: Vec<Option<NewAddress>> = []
+    for _ in dirty { moves.push(.None) }
     let published: u64 = 0
     while sent.len() > 0 {
         let next: Vec<Sent<Msg>> = []
@@ -455,6 +466,19 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move se
                     if published > most { continue }
                     let fx: Effects<Msg> = Effects {}
                     Live.update(mut all[one.from].model, otherwise.clone(), Input {}, mut fx)
+                    dirty[one.from] = true
+                    for more in move sent_by<Msg>(one.from, move fx) { next.push(move more) }
+                }
+                .Go { path, replace } => {
+                    published += 1
+                    if published > most || path.len() > MAX_PATH { continue }
+                    let .Some(at) = Url.parse(path) else { continue }
+                    let fx: Effects<Msg> = Effects {}
+                    if !Live.visit(mut all[one.from].model, at, mut fx) { continue }
+                    // Of several in one call, the browser only hears of the last. It is an entry of its own if any was.
+                    let earlier = if moves[one.from] is .Some(to) { to.replace } else { true }
+                    // The version of the update below.
+                    moves[one.from] = .Some(NewAddress { version: all[one.from].version.saturating_add(1), after: all[one.from].last, path: path.clone(), replace: replace && earlier })
                     dirty[one.from] = true
                     for more in move sent_by<Msg>(one.from, move fx) { next.push(move more) }
                 }
@@ -480,12 +504,14 @@ priv fn settle<M: Live<Msg>, Msg: std.Clone + std.Json>(mut s: Store<M>, move se
         let html = render<M, Msg>(s.sessions.values_view()[i].model)
         let sid = s.sessions.keys_view()[i].clone()
         let all = s.sessions.values_view_mut()
-        if html == all[i].html && title == all[i].title { continue }
+        let go = moves[i].clone()
+        if html == all[i].html && title == all[i].title && go is .None { continue }
         all[i].version += 1
         let new_title: Option<str> = if title == all[i].title { .None } else { .Some(title.clone()) }
-        out.push(Update { sid, version: all[i].version, title: new_title, change: changes(all[i].html, html) })
+        out.push(Update { sid, version: all[i].version, title: new_title, go: go.clone(), change: changes(all[i].html, html) })
         all[i].title = title
         all[i].html = html
+        if go is .Some(_) { all[i].go = go }
     }
     out
 }

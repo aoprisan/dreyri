@@ -83,7 +83,7 @@ impl dreyri.Live<Msg> for Notes {
         false
     }
 
-    fn update(mut m: Notes, msg: Msg, input: dreyri.Input, mut _fx: dreyri.Effects<Msg>) {
+    fn update(mut m: Notes, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
         match msg {
             .Add => {
                 let title = input.get("title").trim()
@@ -95,7 +95,12 @@ impl dreyri.Live<Msg> for Notes {
                 m.next_id += 1
             }
             .Remove(id) => m.notes.retain { n => n.id != id }
-            .Find => m.page = .Search(input.get("q"))
+            // `visit` does the rest. The address follows, so a reload or a bookmark finds the same.
+            .Find => {
+                let path = "/search?q="
+                std.url.encode_component(mut path, input.get("q"))
+                fx.replace(path)
+            }
         }
     }
 
@@ -122,7 +127,7 @@ impl dreyri.Live<Msg> for Notes {
             }
             .Search(words) => {
                 v.leaf("h1", [], "Search: $words")
-                v.input([("name", "q"), ("type", "search"), ("aria-label", "Search"), ("value", words.clone())], .Find)
+                v.input([("name", "q"), ("type", "search"), ("maxlength", "100"), ("aria-label", "Search"), ("value", words.clone())], .Find)
                 listed(m.notes, words, mut v)
             }
         }

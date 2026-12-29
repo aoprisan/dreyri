@@ -16,6 +16,8 @@ A `View.link` or the back button changes the address first, then posts the new p
 `/_dreyri/visit`. That runs `visit` on the same session, and the change arrives as any other update,
 with the title. If the server refuses the path, the browser reloads it, and shows the real 404.
 
+`fx.go` is the other way round: the engine runs `visit`, and the update carries the new address.
+
 ## Decisions
 
 | Decision | Why |
@@ -29,6 +31,9 @@ with the title. If the server refuses the path, the browser reloads it, and show
 | The diff is ours, not `pkg/diff` | `pkg/diff` exports C symbols, so every app would have to grant it FFI |
 | An app matches paths in `visit`, with `Url.at` | A page is part of the model, as in Elm. A route table would need a second way to say what a page is |
 | `visit` also runs for the first page | One place decides which pages exist, for links, the back button and direct visits |
+| `fx.go` runs `visit`, instead of only changing the address bar | The address and the page can't disagree, so a reload shows the same page |
+| A new address says after which message it came, and the browser drops it when it has made a visit since | The visit arrives at the server after it, so the page of the visit is what the tab ends up with |
+| The last new address goes out again with each stream, until the user goes elsewhere | A tab that was offline would stay on the old address. Its version tells the browser whether it has had it |
 | The client's address comes from a header, and is off by default | Blood's HTTP server doesn't tell it, and behind a proxy it would be the proxy's. Trusting a header that no proxy writes would let a client pick its own address |
 | The rate limit counts messages between two ticks | The engine has no clock, and the tick is already there. At worst a client sends twice the limit across a tick |
 | A form's buttons are disabled while its message is in flight, other buttons only with `data-dreyri-once` | Sending a form twice is a mistake. Pressing + twice is not, and those messages arrive in order |
@@ -262,6 +267,20 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
   `update` can use it. Without a job it is removed at once. An app that keeps a file moves it in `Work`.
 - **Next to the queue of messages, not in it**, so a click during a long upload arrives at once. The form's
   message joins the queue when its files are there: it can arrive after clicks that came later.
+
+## Files that the API sends
+
+- **A handler answers with `send_file`, and the server's thread reads the file.** An answer goes from the handler to the
+  server in one piece, so without this a file of 200 MB would be in memory as a whole. The answer only carries the
+  path, under a header that the server takes off, as `X-Sendfile` does in other servers.
+- **64 KB at a time, and only when the client has taken what came before.** Reading that much from the disk is quick
+  enough for the thread that serves the pages, and a slow client takes no memory.
+- **The file is opened anew for each block.** So nothing stays open when a client leaves. Each time the inode, size and time
+  have to be those of the start. Otherwise the download breaks off, because half of one file and half of
+  another must not look whole.
+- **It is always saved, never shown** (`attachment` and `nosniff`), so what someone uploaded doesn't run as a page.
+- Blood sends it in chunks, without its size: browsers show how much has come, but not how much is left. Asking for a
+  part of a file (`Range`) isn't there, so a download that broke off starts anew.
 
 ## A flood of pages
 

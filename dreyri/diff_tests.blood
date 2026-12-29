@@ -90,6 +90,8 @@ test "updates are written as the JSON that the browser reads" {
     assert full.data() == r#"{"v":1,"title":"a \"b\"","html":"<p>\"\r\n</p>"}"#
     let styled = Update { sid: "a", version: 1, style: .Some("p{}"), change: .Full("") }
     assert styled.data() == "{\"v\":1,\"style\":\"p{}\",\"html\":\"\"}"
+    let moved = Update { sid: "a", version: 3, go: .Some(NewAddress { version: 3, after: 2, path: "/a\"b", replace: true }), change: .Steps([.Keep(1)]) }
+    assert moved.data() == "{\"v\":3,\"go\":[3,2,\"/a\\\"b\",true],\"ops\":[1]}"
     let patch = Update { sid: "a", version: 2, change: .Steps([.Keep(3), .Skip(10), .Put("<b>")]) }
     assert patch.data() == r#"{"v":2,"ops":[3,-10,"<b>"]}"#
 }

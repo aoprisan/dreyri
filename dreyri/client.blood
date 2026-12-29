@@ -69,12 +69,14 @@ pub const CLIENT_JS: str = r##"(() => {
     } else html = u.html;
     version = u.v;
     if ("title" in u) document.title = u.title;
+    const top = u.go && go(u.go); // Before `fill`, which goes by the address.
     if ("style" in u) document.querySelector("style").textContent = u.style;
     const t = document.createElement("template");
     t.innerHTML = html;
     children(root, t.content);
     fill();
     restore();
+    if (top) scrollTo(0, 0);
   }
 
   // A reload into a new session keeps what was typed and not sent, in the tab's own storage: which page
@@ -247,10 +249,11 @@ pub const CLIENT_JS: str = r##"(() => {
   for (const by of ["wheel", "touchmove", "keydown"]) addEventListener(by, () => { back = null; }, { passive: true });
 
   // Tells the server which page the address bar shows. When there is none, a reload shows the 404.
-  let visits = 0;
+  let visits = 0, visited = 0;
   function visit() {
     const mine = ++visits;
     flush();
+    visited = number + 1;
     post("visit", location.pathname + location.search, (status) => { if (status === 404) location.reload(); }, () => {
       // The page itself comes over the stream, a little before or after this. By now the tab may be on
       // its way elsewhere, and then `back` is not about this visit.
@@ -258,6 +261,25 @@ pub const CLIENT_JS: str = r##"(() => {
       restore();
       setTimeout(() => { if (mine === visits) back = null; }, 500);
     });
+  }
+  // The server took the tab to another page. Gives whether that is a new entry in the history.
+  let went = 0;
+  function go([v, after, path, replace]) {
+    if (v <= went) return false;
+    went = v;
+    // The user has gone elsewhere since, and the server only hears of it after this.
+    if (visited > after) return false;
+    const href = location.origin + path;
+    if (new URL(href).href === location.href) return false;
+    try { // A browser may refuse when there are too many in a short time.
+      if (replace) { history.replaceState({ dreyri: entry }, "", href); return false; }
+      const next = mark();
+      leave();
+      history.pushState({ dreyri: next }, "", href);
+      entry = next;
+      back = null;
+    } catch (e) { console.error("dreyri: address not changed", e); return false; }
+    return true;
   }
   addEventListener("popstate", (e) => {
     leave();
