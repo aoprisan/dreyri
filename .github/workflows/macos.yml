@@ -10,8 +10,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: pip3 install --break-system-packages rust-just==1.60.0 playwright==1.63.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pip3 install --break-system-packages rust-just==1.60.0 playwright==1.66.1
       - run: python3 -m playwright install chromium
       - run: just setup
       - run: just gate
