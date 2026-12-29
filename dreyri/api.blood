@@ -96,7 +96,9 @@ priv fn answer_all(lane: Lane, line: std.sync.Channel<Waiting>, router: http.Rou
         // The server is gone, so nobody would hear what became of it. Better not to begin.
         if line.is_closed() { job.cancel(); continue }
         let asked = move req
-        reply(lane, move job, http.dispatch(router, mut asked))
+        let range: Option<str> = if asked.head.method is .Get { asked.header("Range") } else { .None }
+        let if_range = asked.header("If-Range")
+        reply(lane, move job, part_of(http.dispatch(router, mut asked), range, if_range))
     }
 }
 

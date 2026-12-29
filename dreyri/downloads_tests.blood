@@ -131,3 +131,70 @@ test "headers that the handler adds go along, and the mark doesn't" {
         }
     }
 }
+
+/// The answer to `Range`, and what the client then gets.
+priv fn ask_part(lane: Lane, range: str, if_range: Option<str>) -> (u16, str, Vec<u8>) needs { std.sys.Fs } {
+    let whole = send_file("f", "a") catch { std.sys.IoError { .. } => return (0u16, "", []) }
+    let value: http.Outcome = .Reply(part_of(move whole, .Some(range.clone()), if_range))
+    begin_download(lane, conn(1), mut value)
+    match move value {
+        .Pull { head, .. } => {
+            let said = head.header("Content-Range") ?? ""
+            let status = head.status
+            provide { DownloadsOn(lane) } {
+                let (got, all) = take(1)
+                assert all
+                Downloads.stop(conn(1).raw())
+                (status, said, got)
+            }
+        }
+        .Reply(res) => (res.status, res.header("Content-Range") ?? "", [])
+        other => { drop_outcome(move other); (0u16, "", []) }
+    }
+}
+
+test "a client gets the part it asks for" {
+    provide { std.sys.Signals.Test, std.sys.MemFs() } {
+        let lane = Lane.new()
+        defer lane.release()
+        let n = 2 * BLOCK + 10
+        let file = bytes_of(n)
+        std.sys.Fs.write("f", file)?
+        for (range, from, to) in [
+            ("bytes=0-1", 0u64, 2u64)
+            ("bytes=0-", 0, n)
+            ("bytes=${BLOCK - 1}-${BLOCK}", BLOCK - 1, BLOCK + 1)
+            ("bytes=5-${2 * BLOCK + 4}", 5, 2 * BLOCK + 5)
+            ("bytes=-7", n - 7, n)
+            ("bytes=${n - 1}-99999999", n - 1, n)
+        ] {
+            assert ask_part(lane, range, .None) == (206u16, "bytes $from-${to - 1}/$n", file[from..to].to_vec())
+        }
+        // Behind the end.
+        for bad in ["bytes=$n-", "bytes=-0", "bytes=99999999999999999999999-"] { assert ask_part(lane, bad, .None) == (416u16, "bytes */$n", []) }
+        // Not a part this can send, so all of it.
+        for odd in ["", "bytes=", "bytes=9-3", "bytes=0-1,5-6", "lines=1-2", "bytes=a-b"] { assert ask_part(lane, odd, .None) == (200u16, "", file.clone()) }
+        std.sys.Fs.write("f", [])?
+        assert ask_part(lane, "bytes=0-", .None) == (416u16, "bytes */0", [])
+        assert downloads(lane) == 0
+    }
+}
+
+test "a download only goes on with the same file" {
+    provide { std.sys.Signals.Test, std.sys.MemFs() } {
+        let lane = Lane.new()
+        defer lane.release()
+        std.sys.Fs.write("f", bytes_of(100))?
+        let tag = send_file("f", "a")?.header("ETag") ?? ""
+        assert ask_part(lane, "bytes=90-", .Some(tag.clone())).0 == 206
+        std.sys.Fs.write("f", bytes_of(101))?
+        assert ask_part(lane, "bytes=90-", .Some(tag.clone())) == (200u16, "", bytes_of(101))
+        // A date can't tell two changes within a second apart.
+        assert ask_part(lane, "bytes=90-", .Some("Tue, 29 Dec 2026 10:00:00 GMT")).0 == 200
+    }
+}
+
+test "only files come in parts" {
+    let res = part_of(http.Response.text(200, "hello"), .Some("bytes=0-1"), .None)
+    assert res.status == 200 && res.header("Content-Range") is .None
+}

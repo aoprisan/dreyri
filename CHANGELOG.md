@@ -2,6 +2,16 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
+## 0.8.0
+
+For Blood 0.0.25.
+
+**Files**
+- What `dreyri.send_file` sends can be asked for in parts (`Range`, `If-Range`). So an `<audio>` or `<video>` on a page can play it and jump to any place, and a download that broke off can go on.
+
+**When you upgrade**
+- Your app needs no changes.
+
 ## 0.7.0
 
 For Blood 0.0.25.
