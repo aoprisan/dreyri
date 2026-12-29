@@ -236,7 +236,7 @@ priv fn put_store<M: std.Portable + std.Storable>(held: std.sync.Mutex<Option<St
     let _ = std.sync.Mutex.into_inner(move hand)
 }
 
-priv fn run<M: Live<Msg> + std.Default, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
+priv fn run<M: Live<Msg> + std.Default + std.Storable, Msg: std.Json + std.Clone>(mut s: Store<M>, call: Call) -> Answer {
     match call {
         .Open { sid, url, addr, cookie } => {
             if addr != "" {
