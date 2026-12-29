@@ -1,5 +1,7 @@
 # dreyri
 
+[![BloodPkg](https://bloodpkg.org/badge/aoprisan/dreyri.svg)](https://bloodpkg.org/pkg/aoprisan/dreyri/)
+
 Live web apps in [Blood](https://github.com/anomalyco/blood), written like Elm and run on the server.
 You write a model, a message type, `update` and `view`. dreyri keeps each open tab in sync over
 server-sent events. No JavaScript to write.
