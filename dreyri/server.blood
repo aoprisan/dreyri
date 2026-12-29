@@ -208,7 +208,10 @@ pub fn serve_with(port: u16, lane: Lane, options: Options = Options {}) needs { 
     if options.keep != "" { load_sessions(options.keep)? }
     if options.uploads != "" { open_folder(options.uploads)? }
     provide { http.SseHub.Memory(http.SseHubConfig { max_topics: 1_000_000 }), DownloadsOn(lane), Server(options), Push(lane), OnLane(lane, options), http.PipeLane.None } {
-        http.serve_exchange(port, http.ServeOptions { tick_ms: .Some(1000), drain_ms: 500 })?
+        // Its own limit comes before those of the routes, so it has to let the largest one through.
+        let config = http.Config {}
+        if options.api != "" { config.max_body = std.num.max(config.max_body, options.api_max_body) }
+        http.serve_exchange(port, http.ServeOptions { config, tick_ms: .Some(1000), drain_ms: 500 })?
         if options.keep != "" {
             settle_jobs(lane)
             take_posts(lane)

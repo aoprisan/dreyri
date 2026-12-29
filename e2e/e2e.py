@@ -588,7 +588,11 @@ def main():
                 expect(j.locator("#clicks")).to_have_text(str(8 + codes.count(200)))
                 print("ok  a slow API holds up no page, one client can't take every place, and other sites can't post")
 
-                before = 8 + codes.count(200)
+                assert [call(8084, "POST", "/api/click/0", "x" * (n - 2))[0] for n in (3_000_000, 3_000_001)] == [200, 413]
+                expect(j.locator("#clicks")).to_have_text(str(9 + codes.count(200)))
+                print("ok  a call may be as large as the app allows, and no larger")
+
+                before = 9 + codes.count(200)
                 slow = pool.submit(call, 8084, "POST", "/api/click/2500"); time.sleep(0.3)
                 stop("jobs")
                 assert slow.result()[:2] == (200, "clicked"), slow.result()
