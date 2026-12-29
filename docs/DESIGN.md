@@ -279,8 +279,11 @@ dreyri has none: tables, passwords and rules belong to the app. It has the two t
   have to be those of the start. Otherwise the download breaks off, because half of one file and half of
   another must not look whole.
 - **It is always saved, never shown** (`attachment` and `nosniff`), so what someone uploaded doesn't run as a page.
-- Blood sends it in chunks, without its size: browsers show how much has come, but not how much is left. Asking for a
-  part of a file (`Range`) isn't there, so a download that broke off starts anew.
+- **A client can ask for a part** (`Range`), so that `<audio>` and `<video>` can jump, and a download that broke off
+  can go on. The handler doesn't see it: the lane turns its answer into the part. An `ETag` from the time and size
+  tells whether it is still the same file (`If-Range`). Several parts at a time get the whole file.
+- Blood sends it in chunks, without its size: browsers show how much has come, but not how much is left. A part does
+  say how large the whole is.
 
 ## A flood of pages
 

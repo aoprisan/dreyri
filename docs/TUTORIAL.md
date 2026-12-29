@@ -11,7 +11,7 @@ blood new guestbook && cd guestbook
 ```
 
 Replace `package.blood` with this. Blood gives a package no access to the network, the clock or the
-disk until you grant it, which is what the `caps` and `grants` lines do. The `rev` is a commit of dreyri: v0.7.0 does not
+disk until you grant it, which is what the `caps` and `grants` lines do. The `rev` is a commit of dreyri: v0.8.0 does not
 compile with Blood 0.0.26, and there is no newer release yet.
 
 ```blood

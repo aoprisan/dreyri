@@ -573,8 +573,8 @@ def main():
                 """Megabytes that the server uses, or 0 where the system doesn't say."""
                 try: return int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{servers['jobs'].pid}/status").read_text())[1]) // 1024
                 except OSError: return 0
-            def ask_file():
-                c = http.client.HTTPConnection("127.0.0.1", 8084, timeout=30); c.request("GET", "/api/file"); return c.getresponse()
+            def ask_file(**headers):
+                c = http.client.HTTPConnection("127.0.0.1", 8084, timeout=30); c.request("GET", "/api/file", headers={k.replace("_", "-"): v for k, v in headers.items()}); return c.getresponse()
             used, r = memory(), ask_file()
             assert r.status == 200 and r.getheader("X-Dreyri-Send-File") is None and r.getheader("X-Content-Type-Options") == "nosniff"
             assert r.getheader("Content-Disposition") == "attachment; filename=\"Seite _1_ _.bin\"; filename*=UTF-8''Seite%20%221%22%20%C3%A4.bin"
@@ -587,6 +587,17 @@ def main():
             with j.expect_download() as got: j.evaluate("location.href = '/api/file'")
             assert got.value.suggested_filename == 'Seite _1_ ä.bin' and Path(got.value.path()).read_bytes() == data
             print("ok  a file of 200 MB is sent from the disk to several clients, and the page still answers")
+
+            n = len(data); tag = r.getheader("ETag")
+            for asked, a, b in (("0-1", 0, 2), (f"{n - 5}-", n - 5, n), ("-70000", n - 70000, n), ("100000000-100200000", 100000000, 100200001)):
+                p = ask_file(Range="bytes=" + asked, If_Range=tag)
+                assert (p.status, p.getheader("Content-Range")) == (206, f"bytes {a}-{b - 1}/{n}") and p.read() == data[a:b], asked
+            p = ask_file(Range=f"bytes={n}-"); assert (p.status, p.getheader("Content-Range")) == (416, f"bytes */{n}")
+            p = ask_file(Range="bytes=0-1", If_Range='"other"'); assert p.status == 200; p.close()
+            part = Path(folder.name) / "part.bin"; part.write_bytes(data[:n - 1000000])
+            subprocess.run(["curl", "-sSf", "-C", "-", "-o", part, "http://127.0.0.1:8084/api/file"], check=True, timeout=30)
+            assert part.read_bytes() == data; part.unlink()
+            print("ok  a client gets a part of the file, and a download that broke off goes on")
 
             def broken(r):
                 try: r.read(); return False
