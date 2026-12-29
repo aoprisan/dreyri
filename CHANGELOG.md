@@ -2,6 +2,13 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
+## Unreleased
+
+For Blood 0.0.26. Version 0.8.0 does not compile with it.
+
+**When you upgrade**
+- The compiler refuses more than before. `blood rewrite --to 0.0.26 --from 0.0.25` makes the changes that it can.
+
 ## 0.8.0
 
 For Blood 0.0.25.

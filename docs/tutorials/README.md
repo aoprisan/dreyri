@@ -14,7 +14,7 @@ compiles and tests exactly that text (`just tutorials`).
 
 ## A new project
 
-You need Blood 0.0.25: run `just setup` in this repository, or see
+You need Blood 0.0.26: run `just setup` in this repository, or see
 [Blood's own instructions](https://github.com/anomalyco/blood). Then:
 
 ```sh
@@ -29,7 +29,7 @@ Package {
     version: "0.1.0"
     entry: "recipes.main"
     deps: [
-        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", tag: "v0.8.0", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "dreyri", source: .Git { url: "https://github.com/aoprisan/dreyri.git", rev: "c2576e40d00e5fe95203a3c5931caeedd0a14c8a", path: "dreyri" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
