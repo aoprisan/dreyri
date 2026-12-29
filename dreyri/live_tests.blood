@@ -283,6 +283,92 @@ test "a session opens on the page it asked for, and visits others" {
     }
 }
 
+/// Pages `/n/{n}` that its messages go to. `/old/{n}` sends the tab on to `/n/{n}`.
+@derive(Default, Copy, std.Json)
+priv struct Guide { n: u64 }
+
+impl Live<TMsg> for Guide {
+    fn title(_m: Guide) -> str { "guide" }
+    fn visit(mut m: Guide, url: Url, mut fx: Effects<TMsg>) -> bool {
+        if url.path == "/" { m.n = 0; return true }
+        if url.path == "/loop" { fx.go("/loop"); return true }
+        if url.at("/old/{n}") is .Some(p) { fx.replace("/n/${p.get("n")}"); return true }
+        let .Some(p) = url.at("/n/{n}") else { return false }
+        m.n = std.num.parse_u64(p.get("n")) ?? return false
+        true
+    }
+    fn update(mut m: Guide, msg: TMsg, _input: Input, mut fx: Effects<TMsg>) {
+        match msg {
+            .Add(by) => fx.go("/n/$by")
+            .Shout(by) => fx.replace("/n/$by")
+            .Ask(by) => { fx.go("/n/1"); fx.replace("/n/$by") }
+            .Echo => fx.go("/loop")
+            .Take(path) => fx.go(path)
+            .Rename => m.n += 1
+            _ => {}
+        }
+    }
+    fn view(m: Guide, mut v: View<TMsg>) { v.text("${m.n}") }
+}
+
+@derive(KeptApp)
+pub struct GApp { model: Guide, msg: TMsg }
+
+/// Where the one update in `a` takes the tab.
+priv fn move_in(a: Answer) -> Option<NewAddress> { if a is .Updates(all) && all.len() == 1 { all[0].go.clone() } else { .None } }
+
+/// Where a tab that connects now is taken.
+priv fn move_of(sid: str) -> Option<NewAddress> needs { Runtime } { if Runtime.run(.Connect(sid.clone())) is .Latest(now) { now.go.clone() } else { .None } }
+
+test "a message can take the tab to another page" {
+    provide { GApp.Live(Store.new<Guide>()) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        assert move_of("a") is .None
+        let to = NewAddress { version: 2, after: 1, path: "/n/7", replace: false }
+        assert move_in(say("a", .Add(7), 1)) == .Some(to.clone())
+        assert html_of("a") == "7"
+        // Other updates don't repeat it, but a new stream does, because the tab may have missed it.
+        assert move_in(say("a", .Rename, 2)) is .None
+        assert move_of("a") == .Some(to)
+        // The page looks the same, and the address still changes.
+        let _ = say("a", .Add(8), 3)
+        assert move_in(say("a", .Add(8), 4)) == .Some(NewAddress { version: 5, after: 4, path: "/n/8", replace: false })
+        assert move_in(say("a", .Shout(9), 5)) == .Some(NewAddress { version: 6, after: 5, path: "/n/9", replace: true })
+        // Of two at once the last counts, and it is a new entry, as the first was.
+        assert move_in(say("a", .Ask(3), 6)) == .Some(NewAddress { version: 7, after: 6, path: "/n/3", replace: false })
+        // The user goes elsewhere, so nobody should be taken back.
+        let _ = Runtime.run(.Visit { sid: "a", url: "/n/1", number: 7 })
+        assert move_of("a") is .None && html_of("a") == "1"
+    }
+}
+
+test "a page can send the tab on, and no path can do harm" {
+    provide { GApp.Live(Store.new<Guide>()) } {
+        assert Runtime.run(.Open { sid: "a", url: "/old/4" }) is .Page { html, .. } && html == "4"
+        assert move_of("a") is .Some(to) && to.path == "/n/4" && to.replace
+        assert move_in(Runtime.run(.Visit { sid: "a", url: "/old/5", number: 1 })) is .Some(to) && to.path == "/n/5" && to.replace && to.after == 1
+        let long = "/n/0"
+        for _ in 0..9000 { long.push("0") }
+        for bad in ["", "n/1", "https://example.com/n/1", "/nope", "/n/x", long] { assert say("a", .Take(bad.clone())) == .Updates([]) }
+        assert html_of("a") == "5"
+        // Ends, although each page leads to the next.
+        assert move_in(say("a", .Echo)) is .Some(to) && to.path == "/loop"
+    }
+}
+
+test "a new address is not lost in a restart" {
+    let text = ""
+    provide { GApp.Live(Store.new<Guide>()) } {
+        let _ = Runtime.run(.Open { sid: "a", url: "/" })
+        let _ = say("a", .Add(7), 1)
+        text = if Runtime.run(.Save) is .Saved(t) { t.clone() } else { "" }
+    }
+    provide { GApp.Live(Store.new<Guide>()) } {
+        let _ = Runtime.run(.Load(text))
+        assert move_of("a") == .Some(NewAddress { version: 2, after: 1, path: "/n/7", replace: false })
+    }
+}
+
 test "pages that don't exist are refused, and leave the session where it was" {
     provide { SApp.Live(Store.new<Site>()) } {
         assert Runtime.run(.Open { sid: "a", url: "/nope" }) == .NotFound

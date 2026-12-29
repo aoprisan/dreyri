@@ -80,13 +80,24 @@ or parse it, before you use it.
 ## 3. Search as you type
 
 `v.input` sends its message when the typing pauses, not for every letter. The message says that something was
-typed, and the text comes in `input`:
+typed, and the text comes in `input`. `fx.replace` then takes the tab to the address with those words: dreyri calls
+`visit`, which already knows what to do, and the address bar follows:
 
 ```blood
-    fn update(mut m: Book, msg: Msg, input: dreyri.Input, mut _fx: dreyri.Effects<Msg>) {
-        match msg { .Find => m.page = .Search(input.get("q")) }
+    fn update(mut m: Book, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
+        match msg {
+            .Find => {
+                let path = "/search?q="
+                std.url.encode_component(mut path, input.get("q"))
+                fx.replace(path)
+            }
+        }
     }
 ```
+
+`encode_component` is for words such as `salt & pepper`, where the `&` would end the value. With `fx.go` in place of
+`fx.replace`, each pause in the typing would be one more step for the back button. Use `fx.go` when something new
+has a page of its own, such as a recipe that was just saved.
 
 ## 4. Show the page
 
@@ -108,7 +119,7 @@ new tab:
             }
             .Search(words) => {
                 v.leaf("h1", [], "Search")
-                v.input([("name", "q"), ("type", "search"), ("aria-label", "Search"), ("value", words.clone())], .Find)
+                v.input([("name", "q"), ("type", "search"), ("maxlength", "100"), ("aria-label", "Search"), ("value", words.clone())], .Find)
                 listed(m.recipes, words, mut v)
             }
         }
@@ -144,8 +155,8 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
 }
 ```
 
-Open a recipe, go back, and try `/recipes/cake`: that is a 404. Then search for something. Only links change the
-address, so what you type there is gone after a reload.
+Open a recipe, go back, and try `/recipes/cake`: that is a 404. Then search for something and reload
+the page: the words are in the address, so they are still there.
 
 ## 6. Test it
 

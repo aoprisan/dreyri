@@ -29,7 +29,21 @@ pub struct Update {
     pub title: Option<str> = .None
     /// The page's CSS, for a tab that may still have that of an older version.
     pub style: Option<str> = .None
+    /// Where `Effects.go` took the tab, if it did.
+    pub go: Option<NewAddress> = .None
     pub change: Change
+}
+
+/// A new address for the tab. It is sent again with each new stream, so the browser goes by `version`.
+@derive(Eq, Show, std.Json)
+pub struct NewAddress {
+    /// The version of the update that it first came with.
+    pub version: u64
+    /// The last message or visit that was carried out before. A visit that the browser made later wins.
+    pub after: u64
+    pub path: str
+    /// Whether it takes the place of the current entry in the tab's history.
+    pub replace: bool
 }
 
 /// The JSON that `client.blood` reads: `{"v":1,"title":"..","html":".."}` or `{"v":2,"ops":[12,-3,".."]}`.
@@ -37,6 +51,7 @@ pub fn Update.data(u: Update) -> str {
     let head = "{\"v\":${u.version}"
     if u.title is .Some(title) { head.push(",\"title\":${std.json.encode<str>(title)}") }
     if u.style is .Some(style) { head.push(",\"style\":${std.json.encode<str>(style)}") }
+    if u.go is .Some(to) { head.push(",\"go\":[${to.version},${to.after},${std.json.encode<str>(to.path)},${to.replace}]") }
     match u.change {
         .Full(html) => "$head,\"html\":${std.json.encode<str>(html)}}"
         .Steps(ops) => {

@@ -4,8 +4,8 @@ namespace dreyri
 
 /// Topics one session can hold. More are ignored.
 pub const MAX_TOPICS: u64 = 64
-/// Messages one call can publish, counting those published in answer to others, and refused jobs
-/// (see `Effects.ask`). The rest are dropped, so an app that answers every message with another can't hang the server.
+/// Messages one call can publish, counting those published in answer to others, refused jobs
+/// (see `Effects.ask`) and pages gone to. The rest are dropped, so an app that answers every message with another can't hang the server.
 pub const MAX_PUBLISHED: u64 = 100
 
 /// The effects asked for so far, carried out in order.
@@ -16,6 +16,7 @@ priv enum Effect<Msg> {
     Unsubscribe { topic: str }
     Publish { topic: str, msg: Msg }
     Ask { msg: Msg, otherwise: Msg }
+    Go { path: str, replace: bool }
 }
 
 /// An effect, and the index of the session that asked for it.
@@ -45,6 +46,18 @@ pub fn Effects.publish<Msg>(mut fx: Effects<Msg>, topic: str, move msg: Msg) { f
 /// Jobs start in the order they were asked for. An answer proves nothing about where it came from: a
 /// client can send the same `Msg` to its own session. It can't reach `Work`, which only this does.
 pub fn Effects.ask<Msg>(mut fx: Effects<Msg>, move msg: Msg, move otherwise: Msg) { fx.todo.push(.Ask { msg, otherwise }) }
+
+/// Takes the tab to another page of this app, as if the user had followed a `View.link` there: `Live.visit`
+/// runs with `path`, and the address bar shows it. The back button leads to where the tab was.
+///
+/// `path` starts with `/` and may have a query. Encode what a user typed with `std.url.encode_component`.
+/// Nothing happens when `visit` answers `false`, or when `path` is longer than 8 KB. If the user follows a
+/// link before the browser hears of this, the link wins.
+pub fn Effects.go<Msg>(mut fx: Effects<Msg>, path: str) { fx.todo.push(.Go { path: path.clone(), replace: false }) }
+
+/// Like `go`, but the back button skips the page that the tab was on, and the tab doesn't scroll. For a search
+/// whose words are in the address, or for sending a tab from `visit` on to the right page.
+pub fn Effects.replace<Msg>(mut fx: Effects<Msg>, path: str) { fx.todo.push(.Go { path: path.clone(), replace: true }) }
 
 /// Something for `Work` to do. Both messages are JSON. `files` can be removed once it is done.
 @derive(Eq, Show)

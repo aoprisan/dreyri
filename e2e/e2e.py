@@ -162,6 +162,42 @@ def main():
             assert len(sent) == 1, sent
             print("ok  typing sends one message per pause")
 
+            expect(f).to_have_url("http://localhost:8083/search?q=Elm%202")
+            f.fill("input[name=q]", "a&b #ð")
+            expect(f.locator("h1")).to_have_text("Search: a&b #ð")
+            steps = f.evaluate("history.length")
+            f.reload()
+            expect(f.locator("h1")).to_have_text("Search: a&b #ð"); expect(f.locator("input[name=q]")).to_have_value("a&b #ð")
+            f.fill("input[name=q]", "Elm")
+            expect(f).to_have_url("http://localhost:8083/search?q=Elm")
+            assert f.evaluate("history.length") == steps
+            f.go_back()
+            expect(f.locator("h1")).to_have_text("Notes"); expect(f).to_have_url("http://localhost:8083/")
+            print("ok  the address follows a search, which is one step for the back button")
+
+            g = tab("http://localhost:8084"); g.evaluate("window.same = true")
+            g.set_viewport_size({"width": 300, "height": 80}); g.evaluate("scrollTo(0, 30)")
+            y = g.evaluate("scrollY"); assert y > 0
+            g.evaluate("document.getElementById('go').click()")
+            expect(g).to_have_url("http://localhost:8084/at/1"); expect(g.locator("#at")).to_have_text("1")
+            assert g.evaluate("scrollY") == 0
+            g.go_back()
+            expect(g).to_have_url("http://localhost:8084/"); expect(g.locator("#at")).to_have_text("0")
+            g.wait_for_function(f"scrollY === {y}")
+            g.go_forward(); expect(g.locator("#at")).to_have_text("1")
+            # The server takes the tab along while the user is already on the way elsewhere.
+            g.go_back(); expect(g.locator("#at")).to_have_text("0")
+            on_way = []
+            g.route("**/_dreyri/visit", lambda r: on_way.append(r))
+            g.click("#go"); expect(g.locator("#note")).to_have_text("waiting")
+            g.click("#two"); expect(g).to_have_url("http://localhost:8084/at/2")
+            expect(g.locator("#at")).to_have_text("1")  # The page of the server's move, until the visit is there.
+            expect(g).to_have_url("http://localhost:8084/at/2")
+            on_way.pop().continue_(); g.unroute("**/_dreyri/visit")
+            expect(g.locator("#at")).to_have_text("2"); expect(g).to_have_url("http://localhost:8084/at/2")
+            assert g.evaluate("window.same"), "the page was reloaded"
+            print("ok  the server takes a tab to another page, unless the user went elsewhere")
+
             held = []
             c = tab("http://localhost:8080")
             c.route("**/_dreyri/event", lambda r: held.append(r))
@@ -383,6 +419,7 @@ def main():
             for page in (j, book, other): page.evaluate("window.same = true")
             other.evaluate("document.querySelector('style').textContent = 'an old version'")
             j.click("#slow"); expect(j.locator("#note")).to_have_text("waiting")
+            k = tab("http://localhost:8084"); k.evaluate("window.same = true"); k.click("#go")
             stop("jobs", "guestbook")
             for f in files: assert f.stat().st_mode & 0o777 == 0o600, oct(f.stat().st_mode)
             j.click("#click"); j.click("#click")
@@ -394,7 +431,8 @@ def main():
             assert book.locator("li", has_text="Grace").count() == 1
             assert book.input_value("#name") == "half a na"
             assert "an old version" not in other.evaluate("document.querySelector('style').textContent")
-            for page in (j, book, other): assert page.evaluate("window.same")
+            expect(k).to_have_url("http://localhost:8084/at/1"); expect(k.locator("#at")).to_have_text("1")
+            for page in (j, k, book, other): assert page.evaluate("window.same")
             assert not any(f.exists() for f in files)
             print("ok  open tabs carry on after a restart: no reload, a click made meanwhile counts once, work is finished")
 
