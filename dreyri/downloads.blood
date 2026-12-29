@@ -18,6 +18,8 @@ priv struct Sending {
     dev: u64
     changed: i64
     at: u64 = 0
+    /// Where to stop: `len`, or before it for a part.
+    until: u64
     /// Ticks that passed before the first block. A client can leave before that, and nobody says so.
     waited: u64 = 0
     begun: bool = false
@@ -28,20 +30,46 @@ priv struct Sending {
 /// `Lane.run_reads`.
 ///
 /// `path` must be a file, not a link or a folder. It is read while the client takes it, so leave it alone: when it is
-/// removed, or changes, the download breaks off, and the client can tell. `name` can be any text, such as what a
+/// removed, or changes, the download breaks off, and the client can tell. A client can ask for a part of it
+/// (`Range`), so an `<audio>` or `<video>` on a page can play it and jump to any place, if `content_type` is right, and
+/// a download that broke off can go on. `name` can be any text, such as what a
 /// client once called the file. Never make `path` from such text.
 pub fn send_file(path: str, name: str, content_type: str = "application/octet-stream") -> http.Response needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move fd)
     let s = std.sys.Fs.stat_fd(fd)?
     if !(s.kind is .File) { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
-    let file = Sending { path: path.clone(), len: s.len, inode: s.inode, dev: s.dev, changed: s.modified.ns }
+    let file = Sending { path: path.clone(), len: s.len, until: s.len, inode: s.inode, dev: s.dev, changed: s.modified.ns }
     http.Response.text(200, std.json.encode<Sending>(file))
         .with_content_type(content_type)
         .with_header("Content-Disposition", disposition(name))
+        .with_header("Accept-Ranges", "bytes")
+        .with_header("ETag", "\"${s.modified.ns}-${s.len}\"")
         // What someone uploaded must not run as a page of this app.
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header(SEND_MARK, "1")
+}
+
+/// Makes an answer of `send_file` the part that the client asked for with `Range`. With `If-Range` it only wants a
+/// part of the file that it already has a part of, and otherwise all of the new one. Several parts at a time aren't
+/// there: that gets the whole file, as HTTP allows.
+priv fn part_of(move res: http.Response, range: Option<str>, if_range: Option<str>) -> http.Response {
+    let .Some(wanted) = range else { return move res }
+    if res.status != 200 || res.header(SEND_MARK) is .None { return move res }
+    if if_range is .Some(tag) && !http.if_range_matches(tag, .None, res.header("ETag")) { return move res }
+    let body = match res.body { .Text(t) => t.clone(), _ => "" }
+    let file = std.json.decode<Sending>(body) catch { std.json.Bad { .. } => return move res }
+    match http.parse_byte_range(wanted, file.len) {
+        .Satisfied(part) => {
+            file.at = part.start
+            file.until = part.end
+            res.status = 206
+            res.body = .Text(std.json.encode<Sending>(file))
+            res.with_header("Content-Range", "bytes ${part.start}-${part.end - 1}/${file.len}")
+        }
+        .Unsatisfiable => http.Response.status(416).with_header("Content-Range", "bytes */${file.len}")
+        .None | .Ignore => move res
+    }
 }
 
 /// `attachment` with the name twice: in plain characters for old programs, and whole.
@@ -92,7 +120,7 @@ pub layer dreyri.Downloads.None: Downloads {
 priv layer DownloadsOn(lane: view Lane): Downloads needs { std.sys.Fs } {
     fn next(conn: u64, mut out: std.bytes.Bytes) -> http.PullStep {
         let file = std.sync.Mutex.with(lane.sending, { mut all => all.get_cloned(conn) }) ?? return .Abort
-        if file.at >= file.len { return .Done }
+        if file.at >= file.until { return .Done }
         let block = read_block(file) catch { std.sys.IoError { .. } => return .Abort }
         file.at = file.at.saturating_add(block.len())
         file.begun = true
@@ -111,7 +139,7 @@ priv fn read_block(file: Sending) -> Vec<u8> needs { std.sys.Fs } fails { std.sy
     if s.inode != file.inode || s.dev != file.dev || s.len != file.len || s.modified.ns != file.changed {
         fail std.sys.IoError { kind: .Invalid, path: file.path.clone() }
     }
-    std.sys.Fs.read_exact_at(fd, file.at, std.num.min(BLOCK, file.len.saturating_sub(file.at)))?
+    std.sys.Fs.read_exact_at(fd, file.at, std.num.min(BLOCK, file.until.saturating_sub(file.at)))?
 }
 
 priv fn downloads(lane: Lane) -> u64 { std.sync.Mutex.with(lane.sending, { mut all => all.len() }) }
