@@ -402,7 +402,7 @@ priv layer Database: dreyri.Work needs { sql.Db, std.sys.Clock, std.sys.Fs, std.
 
 /// Works for the pages until the lane is closed. `false` when the database was busy: opening it doesn't wait for
 /// the other thread that opens it.
-priv fn worked(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn worked(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     try {
         provide { sql.sqlite.Open("tickets.db", .{}), dreyri.Topics.On(lane), Database } {
             sql.exec_script(SCHEMA)?

@@ -2,6 +2,13 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
+## Unreleased
+
+For Blood 0.0.27. The library is unchanged, and version 0.10.0 compiles with it too.
+
+- Every `Grant` in `workspace.blood` needs `source: .Blood`.
+- Apps with SQLite need `.Random` in the `caps` of `sql.sqlite` and in its grant, and `std.sys.Random` where they open the database.
+
 ## 0.10.0
 
 For Blood 0.0.26.

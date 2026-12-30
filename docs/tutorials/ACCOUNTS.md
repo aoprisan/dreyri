@@ -254,7 +254,7 @@ As in [the API tutorial](API.md#5-two-threads), one thread works for the pages a
 `cookie`, which names the cookie for `recognise`, and `diary add NAME`, which makes an account:
 
 ```blood
-priv fn work(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn work(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     try {
         provide { sql.sqlite.Open("diary.db", .{}), Database } {
             sql.exec_script(SCHEMA)?
