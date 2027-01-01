@@ -4,7 +4,13 @@ Versions before 0.6.0 are described in the [releases](https://github.com/aoprisa
 
 ## Unreleased
 
-For Blood 0.0.30. The library is unchanged, and version 0.10.0 compiles with it too.
+For Blood 0.0.30. Version 0.10.0 compiles with it too.
+
+**Pages**
+- A slider with `data-dreyri-moves`, the name of a `data-dreyri-together` group, shows in seconds where its versions have got to, and moves them. A button with the same and `data-dreyri-to`, a list of times, plays from the next of them. Neither sends anything to the server.
+
+**When you upgrade**
+- Tabs that are open during the upgrade reload once, because the browser script changed.
 
 - Every `Grant` in `workspace.blood` needs `source: .Blood`.
 - Apps with SQLite need `.Random` in the `caps` of `sql.sqlite` and in its grant, and `std.sys.Random` where they open the database.
