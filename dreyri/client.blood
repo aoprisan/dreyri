@@ -28,7 +28,7 @@ pub const CLIENT_JS: str = r##"(() => {
     const chosen = { OPTION: "selected", INPUT: from.type === "radio" && "checked" }[from.nodeName];
     const change = chosen && from.hasAttribute(chosen) !== to.hasAttribute(chosen);
     if (from.nodeType !== 1) { if (from.data !== to.data) from.data = to.data; return; }
-    for (const a of [...from.attributes]) if (!to.hasAttribute(a.name)) from.removeAttribute(a.name);
+    for (const a of [...from.attributes]) if (!to.hasAttribute(a.name) && !(a.name === "aria-valuetext" && "dreyriMoves" in from.dataset)) from.removeAttribute(a.name);
     for (const a of to.attributes) if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value);
     if (busy.has(from)) { busy.set(from, from.disabled); from.disabled = true; }
     if (from.nodeName === "INPUT" && from.type === "checkbox") from.checked = to.hasAttribute("checked");
@@ -89,6 +89,7 @@ pub const CLIENT_JS: str = r##"(() => {
   function texts() {
     const all = new Map();
     for (const i of root.querySelectorAll("input, textarea")) {
+      if ("dreyriMoves" in i.dataset) continue; // Where the sound is, which nobody typed.
       if (/^(hidden|password|file|checkbox|radio|submit|button)$/.test(i.type) || /password|cc-|one-time/.test(i.autocomplete)) continue;
       let key = i.id || (i.form?.id ?? "") + " " + i.name;
       while (all.has(key)) key += "+";
@@ -332,6 +333,40 @@ pub const CLIENT_JS: str = r##"(() => {
   document.addEventListener("click", (e) => {
     const by = e.target.closest("button[data-dreyri-plays]");
     if (by) change(by);
+    // A button that moves a group starts playing at the next of its times, and after the last at the first again.
+    const jump = e.target.closest("button[data-dreyri-moves]"), el = jump && current(jump.dataset.dreyriMoves);
+    if (!el) return;
+    const times = (jump.dataset.dreyriTo || "").split(" ").filter(Boolean).map(Number);
+    if (!times.length) return;
+    el.currentTime = times.find((t) => t > el.currentTime + 0.1) ?? times[0];
+    el.play().catch(() => {});
+  });
+  // A slider with `data-dreyri-moves`, the name of a group, shows in seconds where the group has got to, and moves it.
+  function current(group) {
+    const el = used.get(group);
+    if (el?.isConnected) return el;
+    // Nothing was played yet: the version that is chosen, or else the first.
+    const all = [...document.querySelectorAll("[data-dreyri-together]")].filter((one) => one.dataset.dreyriTogether === group);
+    const chosen = [...document.querySelectorAll("input[data-dreyri-plays]:checked")].map((by) => by.dataset.dreyriPlays);
+    return all.find((one) => chosen.includes(one.id)) ?? all[0];
+  }
+  function tell(slider, at) {
+    slider.setAttribute("aria-valuetext", Math.floor(at / 60) + ":" + String(Math.floor(at % 60)).padStart(2, "0"));
+  }
+  function follow(e) {
+    const group = e.target.dataset?.dreyriTogether;
+    if (group === undefined || current(group) !== e.target) return;
+    for (const slider of document.querySelectorAll("input[data-dreyri-moves]")) if (slider.dataset.dreyriMoves === group) {
+      slider.value = e.target.currentTime;
+      tell(slider, e.target.currentTime);
+    }
+  }
+  for (const name of ["timeupdate", "seeking", "play"]) document.addEventListener(name, follow, true);
+  document.addEventListener("input", (e) => {
+    const el = e.target.matches("input[data-dreyri-moves]") && current(e.target.dataset.dreyriMoves);
+    if (!el) return;
+    el.currentTime = Number(e.target.value);
+    tell(e.target, Number(e.target.value));
   });
 
   document.addEventListener("change", (e) => {

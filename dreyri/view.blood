@@ -28,6 +28,9 @@ pub fn View.el<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], body: (mut 
 /// `audio` and `video` elements with the same `data-dreyri-together` are versions of one recording: starting one stops
 /// the others and goes on at the same moment. A `button` or radio button with `("data-dreyri-plays", ID)` changes to the
 /// element with that id, without a message to the server.
+///
+/// An `input` of type `range` with `("data-dreyri-moves", GROUP)` shows where the versions have got to, in seconds, and moves
+/// them. A `button` with the same and `("data-dreyri-to", "12.5 40 95.2")` plays from the next of these times.
 pub fn View.leaf<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], text: str) {
     v.buf.element(tag, attrs, text)
 }

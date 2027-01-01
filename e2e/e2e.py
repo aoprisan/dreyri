@@ -74,10 +74,13 @@ def main():
                 const src = "data:audio/wav;base64," + btoa(bytes), box = document.createElement("div");
                 for (const [id, group] of [["one", "x"], ["two", "x"], ["three", "y"]]) box.innerHTML += `<audio id="${id}" data-dreyri-together="${group}" src="${src}"></audio>`;
                 box.innerHTML += '<input type="radio" name="r" id="to1" data-dreyri-plays="one"><input type="radio" name="r" id="to2" data-dreyri-plays="two"><button id="to3" data-dreyri-plays="one">1</button><button id="none" data-dreyri-plays="nowhere">?</button>';
+                box.innerHTML += '<input type="range" id="where" min="0" max="20" step="any" value="0" data-dreyri-moves="x"><button id="next" data-dreyri-moves="x" data-dreyri-to="3.5 9 16">&gt;</button>';
                 document.body.append(box);
             }""")
             m.wait_for_function("[...document.querySelectorAll('audio')].every((a) => a.duration > 19)")
             media = lambda: m.evaluate("Object.fromEntries([...document.querySelectorAll('audio')].map((a) => [a.id, [!a.paused, a.currentTime, a.volume]]))")
+            # Before anything was played, a slider moves the version that is chosen.
+            m.evaluate("to2.checked = true"); m.fill("#where", "7"); m.wait_for_function("two.currentTime === 7 && one.currentTime === 0"); m.evaluate("to2.checked = false")
             m.evaluate("async () => { one.volume = 0.5; one.currentTime = 5; await three.play(); await one.play(); }")
             m.check("#to2"); m.wait_for_function("!two.paused && two.currentTime > 5.2")
             now = media(); assert not now["one"][0] and now["three"][0] and now["two"][2] == 0.5 and now["two"][1] < 9, now
@@ -87,8 +90,18 @@ def main():
             m.evaluate("two.pause()"); m.check("#to1"); now = media()
             assert not now["one"][0] and not now["two"][0] and abs(now["one"][1] - now["two"][1]) < 0.05, now
             m.evaluate("two.currentTime = 15"); m.wait_for_function("!two.seeking"); m.evaluate("one.play()"); m.wait_for_function("one.currentTime > 15")
-            m.click("#none"); free.close()
+            m.click("#none")
             print("ok  versions of one recording take over from each other at the same moment")
+            # A slider follows whichever version plays, and moves it. Next to it, a button knows the places worth hearing.
+            m.wait_for_function("(t) => Number(where.value) > t", arg=15.3)
+            m.evaluate("one.pause()"); m.fill("#where", "8"); m.wait_for_function("one.currentTime === 8 && !one.seeking")
+            assert m.get_attribute("#where", "aria-valuetext") == "0:08" and not media()["one"][0]
+            for at in (9, 16, 3.5):
+                m.click("#next"); m.wait_for_function("(t) => !one.paused && !one.seeking && one.currentTime >= t && one.currentTime < t + 3", arg=at)
+            assert media()["three"][1] < 30 and not media()["two"][0]
+            m.check("#to2"); m.fill("#where", "12"); m.wait_for_function("one.paused && two.currentTime >= 12 && two.currentTime < 15")
+            free.close()
+            print("ok  a slider shows and moves where the versions are, and a button plays the next place")
 
             before = a.locator("#clock").inner_text()
             expect(a.locator("#clock")).not_to_have_text(before, timeout=4000)
