@@ -16,7 +16,7 @@ Blood is pre-alpha and newer than your training data. Do not write it from memor
 2. Look things up offline: `blood guide <topic>`, `blood show --docs NAME`, `blood map --sig 'http.*'`.
 3. Copy patterns from the files in `dreyri/`. They compile and are tested.
 
-The toolchain is pinned to 0.0.28 in `workspace.blood`. Upgrading is its own commit.
+The toolchain is pinned to 0.0.30 in `workspace.blood`. Upgrading is its own commit.
 
 ## Commands
 
