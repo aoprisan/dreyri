@@ -74,6 +74,7 @@ pub const CLIENT_JS: str = r##"(() => {
     const t = document.createElement("template");
     t.innerHTML = html;
     children(root, t.content);
+    keep();
     fill();
     restore();
     if (top) scrollTo(0, 0);
@@ -367,6 +368,79 @@ pub const CLIENT_JS: str = r##"(() => {
     if (!el) return;
     el.currentTime = Number(e.target.value);
     tell(e.target, Number(e.target.value));
+  });
+
+  // A button with `data-dreyri-repeats`, the name of a group, repeats a stretch of it: pressed once it marks where the
+  // stretch begins, then where it ends, and then it stops. Everything with that attribute gets `data-dreyri-state`,
+  // which is `from` and then `on`, and in `--from` and `--to` which part of the recording it is.
+  const stretches = new Map();
+  let repeating;
+  function show(group) {
+    const s = stretches.get(group), el = s && current(group);
+    for (const one of document.querySelectorAll("[data-dreyri-repeats]")) if (one.dataset.dreyriRepeats === group) {
+      if (!s) { delete one.dataset.dreyriState; one.style.removeProperty("--from"); one.style.removeProperty("--to"); continue; }
+      const part = (t) => (100 * t / el.duration || 0) + "%", to = s.to ?? el.currentTime;
+      one.dataset.dreyriState = s.to === undefined ? "from" : "on";
+      one.style.setProperty("--from", part(Math.min(s.from, to)));
+      one.style.setProperty("--to", part(Math.max(s.from, to)));
+    }
+  }
+  function forget(group) { if (stretches.delete(group)) show(group); }
+  // The page has changed, and with it what was written into its elements.
+  function keep() {
+    for (const group of [...stretches.keys()]) if (current(group)) show(group); else forget(group);
+  }
+  // Goes back at the end of a stretch. `timeupdate` alone comes up to a quarter of a second late.
+  function repeat() {
+    clearTimeout(repeating);
+    let wait = Infinity;
+    for (const [group, s] of stretches) {
+      const el = current(group);
+      if (s.to === undefined || !el || el.paused || el.seeking) continue;
+      if (el.currentTime >= s.to) el.currentTime = s.from;
+      else wait = Math.min(wait, (s.to - el.currentTime) / el.playbackRate);
+    }
+    if (wait < Infinity) repeating = setTimeout(repeat, Math.min(wait * 1000, 250));
+  }
+  for (const name of ["timeupdate", "seeked", "play", "ratechange"]) document.addEventListener(name, (e) => {
+    const group = e.target.dataset?.dreyriTogether;
+    if (!stretches.has(group) || current(group) !== e.target) return;
+    if (stretches.get(group).to === undefined) show(group);
+    repeat();
+  }, true);
+  document.addEventListener("seeking", (e) => {
+    const group = e.target.dataset?.dreyriTogether, s = stretches.get(group), el = e.target, at = el.currentTime;
+    // A little behind the end is where a version takes over that was just about to go back.
+    if (s?.to === undefined || current(group) !== el || (at > s.from - 0.05 && at < s.to + 0.3)) return;
+    // Whoever goes elsewhere takes the stretch along.
+    const long = s.to - s.from;
+    s.from = Math.max(0, Math.min(at, el.duration - long));
+    s.to = s.from + long;
+    show(group);
+  }, true);
+  document.addEventListener("ended", (e) => {
+    const s = stretches.get(e.target.dataset?.dreyriTogether);
+    if (s?.to === undefined) return;
+    e.target.currentTime = s.from;
+    e.target.play().catch(() => {});
+  }, true);
+  // Another recording in the same element.
+  document.addEventListener("emptied", (e) => { forget(e.target.dataset?.dreyriTogether); }, true);
+  document.addEventListener("click", (e) => {
+    const group = e.target.closest("button[data-dreyri-repeats]")?.dataset.dreyriRepeats, el = group !== undefined && current(group);
+    if (!el || !(el.duration > 0)) return;
+    const s = stretches.get(group), at = el.currentTime;
+    if (!s) stretches.set(group, { from: at });
+    else if (s.to !== undefined) return forget(group);
+    else {
+      // At least half a second, and in whichever order the two places were marked.
+      const first = Math.min(s.from, at), long = Math.min(Math.max(Math.abs(at - s.from), 0.5), el.duration);
+      s.from = Math.max(0, Math.min(first, el.duration - long));
+      s.to = s.from + long;
+      el.currentTime = s.from;
+      el.play().catch(() => {});
+    }
+    show(group);
   });
 
   document.addEventListener("change", (e) => {

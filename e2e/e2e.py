@@ -75,6 +75,7 @@ def main():
                 for (const [id, group] of [["one", "x"], ["two", "x"], ["three", "y"]]) box.innerHTML += `<audio id="${id}" data-dreyri-together="${group}" src="${src}"></audio>`;
                 box.innerHTML += '<input type="radio" name="r" id="to1" data-dreyri-plays="one"><input type="radio" name="r" id="to2" data-dreyri-plays="two"><button id="to3" data-dreyri-plays="one">1</button><button id="none" data-dreyri-plays="nowhere">?</button>';
                 box.innerHTML += '<input type="range" id="where" min="0" max="20" step="any" value="0" data-dreyri-moves="x"><button id="next" data-dreyri-moves="x" data-dreyri-to="3.5 9 16">&gt;</button>';
+                box.innerHTML += '<button id="again" data-dreyri-repeats="x">again</button><i id="stretch" data-dreyri-repeats="x"></i><i id="apart" data-dreyri-repeats="y"></i>';
                 document.body.append(box);
             }""")
             m.wait_for_function("[...document.querySelectorAll('audio')].every((a) => a.duration > 19)")
@@ -100,8 +101,37 @@ def main():
                 m.click("#next"); m.wait_for_function("(t) => !one.paused && !one.seeking && one.currentTime >= t && one.currentTime < t + 3", arg=at)
             assert media()["three"][1] < 30 and not media()["two"][0]
             m.check("#to2"); m.fill("#where", "12"); m.wait_for_function("one.paused && two.currentTime >= 12 && two.currentTime < 15")
-            free.close()
             print("ok  a slider shows and moves where the versions are, and a button plays the next place")
+            # The same button marks a stretch, here backwards, and stops it. It is repeated in whichever version plays.
+            def stretch():
+                return m.evaluate("[stretch.dataset.dreyriState ?? '', again.dataset.dreyriState ?? '', ...['--from', '--to'].map((p) => parseFloat(stretch.style.getPropertyValue(p) || '-1') / 5)]")
+            def near(state, start, end):
+                now = stretch(); assert now[:2] == [state, state] and abs(now[2] - start) < 0.01 and abs(now[3] - end) < 0.01, now
+            # How often it went back in two seconds, and how far it went.
+            turns = """(id) => new Promise((done) => {
+                const el = document.getElementById(id), seen = []; let last = el.currentTime, back = 0;
+                const t = setInterval(() => { const at = el.currentTime; if (at < last) back++; last = at; seen.push(at); }, 5);
+                setTimeout(() => { clearInterval(t); done([back, Math.min(...seen), Math.max(...seen), !el.paused]); }, 2000);
+            })"""
+            m.evaluate("two.pause()"); m.fill("#where", "9"); m.click("#again"); near("from", 9, 9)
+            m.fill("#where", "8.4"); m.wait_for_function("two.currentTime === 8.4 && !two.seeking"); m.wait_for_timeout(300); near("from", 8.4, 9)
+            m.click("#again"); near("on", 8.4, 9)
+            back, low, high, on = m.evaluate(turns, "two"); assert back >= 2 and low > 8.35 and high < 9.1 and on, (back, low, high, on)
+            m.check("#to1"); back, low, high, on = m.evaluate(turns, "one")
+            assert back >= 2 and low > 8.35 and high < 9.1 and on and not media()["two"][0], (back, low, high, on)
+            near("on", 8.4, 9)
+            # Going elsewhere takes it along, but not over the end. Another group has none.
+            m.fill("#where", "3"); m.wait_for_function("one.currentTime < 4"); near("on", 3, 3.6)
+            m.fill("#where", "19.9"); m.wait_for_function("one.currentTime > 19"); near("on", 19.4, 20)
+            back, low, high, on = m.evaluate(turns, "one"); assert back >= 1 and low > 19.35 and on, (back, low, high, on)
+            assert m.evaluate("apart.dataset.dreyriState ?? ''") == ""
+            m.click("#again"); near("", -0.2, -0.2)
+            m.fill("#where", "5"); m.wait_for_function("one.currentTime > 6.2")
+            # Two presses at the same place make half a second of it. Another recording has no stretch.
+            m.evaluate("one.pause()"); m.fill("#where", "5"); m.click("#again"); m.click("#again"); near("on", 5, 5.5)
+            m.evaluate("one.src = one.src + ''"); m.wait_for_function("!('dreyriState' in stretch.dataset)")
+            free.close()
+            print("ok  a button repeats a stretch, in whichever version plays")
 
             before = a.locator("#clock").inner_text()
             expect(a.locator("#clock")).not_to_have_text(before, timeout=4000)

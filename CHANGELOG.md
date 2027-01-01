@@ -2,6 +2,16 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
+## Unreleased
+
+For Blood 0.0.30.
+
+**Pages**
+- A button with `data-dreyri-repeats`, the name of a `data-dreyri-together` group, repeats a stretch of its versions: it marks where the stretch begins, then where it ends, and then it stops. The stretch stays when the version changes, and goes along when the place does. `data-dreyri-state`, `--from` and `--to` on every element with this attribute let a page show it. Nothing is sent to the server.
+
+**When you upgrade**
+- Your app needs no changes. Tabs that are open during the upgrade reload once, because the browser script changed.
+
 ## 0.11.0
 
 For Blood 0.0.30. Version 0.10.0 compiles with it too.

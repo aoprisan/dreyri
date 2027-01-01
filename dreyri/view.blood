@@ -31,6 +31,10 @@ pub fn View.el<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], body: (mut 
 ///
 /// An `input` of type `range` with `("data-dreyri-moves", GROUP)` shows where the versions have got to, in seconds, and moves
 /// them. A `button` with the same and `("data-dreyri-to", "12.5 40 95.2")` plays from the next of these times.
+///
+/// A `button` with `("data-dreyri-repeats", GROUP)` repeats a stretch: the first press marks where it begins, the second where it
+/// ends, and the third stops. Every element with this attribute gets `data-dreyri-state`, which is `from` after the first press and
+/// `on` after the second, for its style to go by, and the custom properties `--from` and `--to`, the ends in percent of the recording.
 pub fn View.leaf<Msg>(mut v: View<Msg>, tag: str, attrs: [(str, str)], text: str) {
     v.buf.element(tag, attrs, text)
 }
