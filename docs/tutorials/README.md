@@ -14,7 +14,7 @@ compiles and tests exactly that text (`just tutorials`).
 
 ## A new project
 
-You need Blood 0.0.28: run `just setup` in this repository, or see
+You need Blood 0.0.30: run `just setup` in this repository, or see
 [Blood's own instructions](https://github.com/anomalyco/blood). Then:
 
 ```sh
