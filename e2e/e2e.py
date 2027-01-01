@@ -473,7 +473,8 @@ def main():
             expect(book.locator("li").first).to_have_text("Grace", timeout=15000)
             assert book.locator("li", has_text="Grace").count() == 1
             assert book.input_value("#name") == "half a na"
-            assert "an old version" not in other.evaluate("document.querySelector('style').textContent")
+            # This tab may connect again later than the one that was just looked at.
+            expect(other.locator("style")).not_to_contain_text("an old version", timeout=15000)
             expect(k).to_have_url("http://localhost:8084/at/1"); expect(k.locator("#at")).to_have_text("1")
             for page in (j, k, book, other): assert page.evaluate("window.same")
             assert not any(f.exists() for f in files)
