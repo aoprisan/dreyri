@@ -344,7 +344,11 @@ pub const CLIENT_JS: str = r##"(() => {
   // A slider with `data-dreyri-moves`, the name of a group, shows in seconds where the group has got to, and moves it.
   function current(group) {
     const el = used.get(group);
-    return el?.isConnected ? el : [...document.querySelectorAll("[data-dreyri-together]")].find((one) => one.dataset.dreyriTogether === group);
+    if (el?.isConnected) return el;
+    // Nothing was played yet: the version that is chosen, or else the first.
+    const all = [...document.querySelectorAll("[data-dreyri-together]")].filter((one) => one.dataset.dreyriTogether === group);
+    const chosen = [...document.querySelectorAll("input[data-dreyri-plays]:checked")].map((by) => by.dataset.dreyriPlays);
+    return all.find((one) => chosen.includes(one.id)) ?? all[0];
   }
   function tell(slider, at) {
     slider.setAttribute("aria-valuetext", Math.floor(at / 60) + ":" + String(Math.floor(at % 60)).padStart(2, "0"));

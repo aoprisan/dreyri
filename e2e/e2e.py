@@ -79,6 +79,8 @@ def main():
             }""")
             m.wait_for_function("[...document.querySelectorAll('audio')].every((a) => a.duration > 19)")
             media = lambda: m.evaluate("Object.fromEntries([...document.querySelectorAll('audio')].map((a) => [a.id, [!a.paused, a.currentTime, a.volume]]))")
+            # Before anything was played, a slider moves the version that is chosen.
+            m.evaluate("to2.checked = true"); m.fill("#where", "7"); m.wait_for_function("two.currentTime === 7 && one.currentTime === 0"); m.evaluate("to2.checked = false")
             m.evaluate("async () => { one.volume = 0.5; one.currentTime = 5; await three.play(); await one.play(); }")
             m.check("#to2"); m.wait_for_function("!two.paused && two.currentTime > 5.2")
             now = media(); assert not now["one"][0] and now["three"][0] and now["two"][2] == 0.5 and now["two"][1] < 9, now
