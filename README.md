@@ -8,7 +8,7 @@ server-sent events. No JavaScript to write.
 
 *Dreyri* is Old Norse for flowing blood.
 
-**Status:** version 0.11, for small apps on one server. Every feature has a test, browser checks cover restarts,
+**Status:** version 0.12, for small apps on one server. Every feature has a test, browser checks cover restarts,
 crashes and lost connections, and a fuzzer writes to the engine what a hostile client might. Two things to know
 before you rely on it:
 
