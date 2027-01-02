@@ -1,16 +1,17 @@
-"""Makes apps with new.py, with and without --ai, and tests each on its own: just starter
+"""Makes apps with new.py, with and without --ai, and tests each: just starter
 
-The apps name a tag of dreyri, but what matters is whether they fit dreyri as it is here. So for this check, git
-gets the working copy under the address of the repository, with that tag on it.
+An app names a tag of dreyri, which may not be there yet, and what matters is whether it fits dreyri as it is here. So
+for this check each app is put into a workspace with the working copy, and its grants go there with it. What this can't
+show is that the tag exists: after a release, make an app with `just new` and run `just ci` in it.
 """
-import concurrent.futures, http.server, json, os, pathlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import concurrent.futures, http.server, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import new
 
 class Failed(Exception): pass
 
-def run(*command, cwd, env=None, text=None):
-    r = subprocess.run(command, cwd=cwd, env=env, input=text, capture_output=True, text=True)
+def run(*command, cwd, text=None):
+    r = subprocess.run(command, cwd=cwd, input=text, capture_output=True, text=True)
     if r.returncode != 0: raise Failed(f"{' '.join(map(str, command))}\n{r.stdout}{r.stderr}")
     return r.stdout + r.stderr
 
@@ -91,23 +92,43 @@ def assistant(folder, port):
         claude.server.shutdown()
     if "sk-check" in (folder / "log.txt").read_text(): raise Failed("the key is in the log")
 
-def check(root, env, name, port, options):
+def beside_dreyri(root, folder):
+    """Takes dreyri from the working copy. Everything else in the manifest stays as it is."""
+    # Without its own tests, which the gate runs anyway.
+    shutil.copytree(new.repo / "dreyri", root / "dreyri", ignore=shutil.ignore_patterns("*_tests.blood"))
+    manifest = root / "dreyri/package.blood"
+    manifest.write_text(re.sub(r"    test_deps.*\n", "", manifest.read_text()))
+    text = (folder / "package.blood").read_text()
+    def take(pattern, instead=""):
+        nonlocal text
+        found = re.findall(pattern, text, re.S | re.M)
+        if len(found) != 1: raise Failed(f"package.blood has {len(found)} times {pattern}")
+        text = re.sub(pattern, lambda _: instead, text, flags=re.S | re.M)
+        return found[0]
+    take(r'source: \.Git \{ url: "https://github\.com/aoprisan/dreyri\.git", tag: "v[0-9.]+", path: "dreyri" \}', 'source: .Path { path: "../dreyri" }')
+    toolchain = take(r'^    toolchain: "[^"]*"\n'); grants = take(r"^    grants: \[\n.*?^    \]\n")
+    (folder / "package.blood").write_text(text)
+    (root / "workspace.blood").write_text(f'Workspace {{\n    members: ["dreyri", "{folder.name}"]\n{toolchain}{grants}}}\n')
+
+def check(root, name, port, options):
     folder = root / name
-    run(sys.executable, str(new.here / "new.py"), str(folder), *options, cwd=root, env=env)
+    new.make(folder, "--ai" in options)
     # Nothing may be left of the names that the app had here.
-    for file in (f for f in folder.rglob("*") if f.is_file() and ".blood/" not in str(f.relative_to(folder))):
+    for file in (f for f in folder.rglob("*") if f.is_file()):
         for old in ("myapp", "MYAPP", "BLOOD_VERSION", "TICKETS_TOKEN", "tickets.db", "namespace tickets", "journal-tickets", "examples/"):
             if old in file.read_text(): raise Failed(f"{file.relative_to(folder)} still says {old}")
     # The app has every file that its guide names.
-    for file in ("AGENTS.md", "CLAUDE.md", "README.md", "justfile", ".gitignore", ".env.example", f"deploy/{name}.service", "deploy/Caddyfile", ".github/workflows/ci.yml", "package.lock"):
+    for file in ("AGENTS.md", "CLAUDE.md", "README.md", "justfile", ".gitignore", ".env.example", f"deploy/{name}.service", "deploy/Caddyfile", ".github/workflows/ci.yml"):
         if not (folder / file).is_file(): raise Failed(f"{file} is missing")
 
-    run("blood", "check", "--all-errors", cwd=folder, env=env)
+    beside_dreyri(root, folder)
+    run("blood", "pkg", "lock", cwd=root)
+    run("blood", "check", "--all-errors", cwd=root)
     tests = sum(f.read_text().count('\ntest "') for f in folder.glob("*.blood"))
-    out = run("blood", "test", cwd=folder, env=env)
+    out = run("blood", "test", "-k", f"{name}.", cwd=root)
     if f" passed={tests} " not in out: raise Failed(f"{tests} tests were expected\n{out}")
-    run("blood", "lint", cwd=folder, env=env)
-    run("blood", "build", "--dev", f"{name}.main", "-o", name, cwd=folder, env=env)
+    run("blood", "lint", cwd=root)
+    run("blood", "build", "--dev", f"{name}.main", "-o", f"{name}/{name}", cwd=root)
     run(f"./{name}", "add", "ada", cwd=folder, text="a long password")
     (folder / ".env").write_text(f"PORT={port}\n{name.upper()}_TOKEN=check\n")
     app = App(folder, port)
@@ -119,12 +140,8 @@ def check(root, env, name, port, options):
 
 def main():
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor() as both:
-        root = pathlib.Path(folder); origin = root / "origin"
-        shutil.copytree(new.repo / "dreyri", origin / "dreyri")
-        git = ["git", "-c", "user.name=check", "-c", "user.email=check@localhost", "-c", "commit.gpgsign=false"]
-        for step in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "check"], ["tag", "v" + new.read(new.repo / "dreyri/package.blood", r'^    version: "(.*)"')]): run(*git, *step, cwd=origin)
-        env = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.file://{origin}.insteadOf", GIT_CONFIG_VALUE_0="https://github.com/aoprisan/dreyri.git")
-        jobs = [both.submit(check, root, env, "shelf", 8098, []), both.submit(check, root, env, "desk", 8097, ["--ai"])]
+        root = pathlib.Path(folder); (root / "a").mkdir(); (root / "b").mkdir()
+        jobs = [both.submit(check, root / "a", "shelf", 8098, []), both.submit(check, root / "b", "desk", 8097, ["--ai"])]
         problems = []
         for job in jobs:
             try: print(job.result())

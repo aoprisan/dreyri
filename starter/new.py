@@ -123,10 +123,9 @@ def manifest(name, ai):
     return (f'Package {{\n    name: "{name}"\n    version: "0.1.0"\n    toolchain: "{toolchain}"\n    entry: "{name}.main"\n'
             f"{deps}    // What the packages above hand on to those below them. `blood pkg lock` says which line is missing.\n{grants}}}\n")
 
-def main():
-    args = [a for a in sys.argv[1:] if a != "--ai"]; ai = len(args) < len(sys.argv) - 1
-    if len(args) != 1 or args[0].startswith("-"): sys.exit("just new PATH [--ai]")
-    to = pathlib.Path(args[0]).resolve(); name = to.name
+def make(to, ai):
+    """Writes all files of the app but its lock."""
+    name = to.name
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", name): sys.exit(f"{name}: use a name of a-z, 0-9 and _, such as my_app")
     if name in TAKEN: sys.exit(f"{name}: this name is taken by Blood or a package. Use another one")
     if to.exists() and (not to.is_dir() or any(to.iterdir())): sys.exit(f"{to} is there already, and not empty")
@@ -152,6 +151,11 @@ def main():
     (to / "package.blood").write_text(manifest(name, ai))
     shutil.copy(to / "AGENTS.md", to / "CLAUDE.md")
 
+def main():
+    args = [a for a in sys.argv[1:] if a != "--ai"]; ai = len(args) < len(sys.argv) - 1
+    if len(args) != 1 or args[0].startswith("-"): sys.exit("just new PATH [--ai]")
+    to = pathlib.Path(args[0]).resolve()
+    make(to, ai)
     if shutil.which("blood") is None: sys.exit(f"{to} is made. Install Blood with `just setup`, then run `blood pkg lock` there")
     lock = subprocess.run(["blood", "pkg", "lock"], cwd=to, capture_output=True, text=True)
     if lock.returncode != 0: sys.exit(f"{to} is made, but `blood pkg lock` failed there:\n{lock.stdout}{lock.stderr}")
