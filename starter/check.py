@@ -3,7 +3,7 @@
 The apps name a tag of dreyri, but what matters is whether they fit dreyri as it is here. So for this check, git
 gets the working copy under the address of the repository, with that tag on it.
 """
-import concurrent.futures, http.server, json, os, pathlib, shutil, signal, subprocess, sys, tempfile, threading, time, urllib.request
+import concurrent.futures, http.server, json, os, pathlib, shutil, signal, socket, subprocess, sys, tempfile, threading, time, urllib.request
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import new
 
@@ -27,9 +27,16 @@ def until(what, seconds, true):
 # The settings of whoever runs this stay out of the apps: they win over `.env`, and a real key would cost money.
 CLEAN = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_")) and k not in ("PORT", "ADDRESS_HEADER")}
 
+def is_free(port):
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", port)); s.listen()
+    return True
+
 class App:
     """A running app, and its API."""
     def __init__(self, folder, port):
+        # After a kill, the system holds the port for some milliseconds more.
+        until(f"port {port} is taken", 5, lambda: is_free(port))
         self.url = f"http://localhost:{port}"; self.log = open(folder / "log.txt", "a+")
         self.process = subprocess.Popen([f"./{folder.name}"], cwd=folder, env=CLEAN, stderr=self.log)
         try: until("the app does not answer", 15, lambda: urllib.request.urlopen(self.url + "/_dreyri/health", timeout=2).status == 200)

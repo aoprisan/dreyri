@@ -40,3 +40,9 @@ Nothing updates this app by itself. For a new dreyri, read
 [its changelog](https://github.com/aoprisan/dreyri/blob/main/CHANGELOG.md), which says under "When you upgrade" what
 to do. Then change the tag in `package.blood`, and `toolchain` if that version is for another Blood, and run
 `blood pkg lock` and `just ci`. `blood guide upgrading` is about Blood itself.
+
+## Licence
+
+This code is yours: use it, change it and license it as you like. It comes as it is, without any warranty. The packages
+that it fetches, listed in `package.lock`, keep their own licences. A program that you hand on contains them, so their
+notices go with it.

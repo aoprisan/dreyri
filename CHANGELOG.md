@@ -12,6 +12,7 @@ For Blood 0.0.30.
 **A new app in one command**
 - `just new ../myapp` makes an app that stands on its own, with accounts, a database, a REST API, settings, a log, tests, and files for systemd and Caddy. It is `examples/tickets` under another name, so there is no second copy to keep up to date. `just starter` makes one from the working copy, tests it and runs it.
 - `just new ../myapp --ai` adds an assistant: Claude writes the first comment on each ticket, through kvasir. An answer is in a strigoi journal before the app uses it, so a crash after that doesn't pay for it twice. Without `ANTHROPIC_API_KEY` it does nothing. Neither package is needed by dreyri or by an app without `--ai`.
+- What `just new` writes is yours, without the notice of dreyri's licence.
 - `examples/tickets` uses `sql.migrate` for its tables, reads settings from the environment or `.env`, and logs with `std.Log`. It takes over a database from before. Its pages are now in `pages.blood`, and its threads in `work.blood`.
 
 **When you upgrade**

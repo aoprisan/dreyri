@@ -83,3 +83,6 @@ ticket, if you give it a key. See [`starter/`](starter/new.py).
 Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file, kept in a database. [Four more](docs/tutorials/README.md) add pages, files, a REST API and accounts. To put an app online, read [the guide](docs/DEPLOY.md). Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
 
 dreyri is [MIT licensed](LICENSE).
+
+What `just new` writes is yours: use it, change it and license it as you like, without the notice of dreyri. It comes as it
+is, without any warranty. The packages that the app fetches, dreyri among them, keep their own licences.
