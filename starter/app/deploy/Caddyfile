@@ -1,0 +1,27 @@
+# Exchange example.com for your own name. Caddy gets the certificate itself.
+# The log leaves out the ids of open tabs: whoever has one can act as that tab.
+(no_ids) {
+	format filter {
+		wrap json
+		fields {
+			request>uri query {
+				delete sid
+			}
+			request>headers>X-Dreyri-Session delete
+		}
+	}
+}
+
+{
+	log {
+		import no_ids
+	}
+}
+
+example.com {
+	reverse_proxy 127.0.0.1:8088
+	log {
+		output file /var/log/caddy/myapp.log
+		import no_ids
+	}
+}

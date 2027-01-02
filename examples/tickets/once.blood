@@ -7,9 +7,6 @@
 /// neither is. A repeat gets the saved answer, and does nothing.
 namespace tickets
 
-/// For `sql.exec_script`, next to `SCHEMA`.
-priv const ANSWERS: str = "CREATE TABLE IF NOT EXISTS answers(id TEXT PRIMARY KEY, request TEXT NOT NULL, status INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL)"
-
 /// Seconds that an answer is kept. A repeat after that counts as a new request.
 priv const KEEP_ANSWERS: i64 = 24 * 3600
 
@@ -17,7 +14,7 @@ priv const KEEP_ANSWERS: i64 = 24 * 3600
 priv struct Saved { request: str, status: i64, type: str, body: str }
 
 /// `Api`, with keys. The handlers know nothing of it.
-priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clock, std.sys.Stdio } {
+priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clock, std.Log } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         provide { ApiLive(token.clone()), Api.Http.App } { http.App.routes(mut b)? }
     }
@@ -58,7 +55,7 @@ priv layer Once(token: str): http.App needs { sql.Db, dreyri.Topics, std.sys.Clo
     }
 }
 
-priv fn answer_to(token: str, mut req: http.Request) -> http.Response needs { sql.Db, dreyri.Topics, std.sys.Stdio } {
+priv fn answer_to(token: str, mut req: http.Request) -> http.Response needs { sql.Db, dreyri.Topics, std.Log } {
     provide { ApiLive(token.clone()), Api.Http.App } { http.App.handle(mut req) }
 }
 
@@ -70,9 +67,8 @@ priv fn digest(parts: [str]) -> str {
 }
 
 test "a repeat gets the same answer, and does nothing" {
-    provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed, std.sys.Stdio.Null, dreyri.Topics.None } {
-        sql.exec_script(SCHEMA)?
-        sql.exec_script(ANSWERS)?
+    provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed, std.Log.Null, dreyri.Topics.None } {
+        let _ = sql.migrate(migrations())?
         provide { Once("secret"), http.Exchange.FromApp } {
             let first = keyed("a", "secret", "Mail is down")
             assert first.0 == 201 && first.1.contains("\"id\":1,")

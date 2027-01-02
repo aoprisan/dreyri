@@ -1,0 +1,8 @@
+.blood/
+.env
+/myapp
+/myapp.json
+/uploads-myapp/
+*.db
+*.db-shm
+*.db-wal

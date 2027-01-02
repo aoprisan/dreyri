@@ -4,6 +4,8 @@
 /// - SQLite on a thread of its own (`Work`), and changes that every open tab sees (`dreyri.publish`)
 /// - Forms with errors, and log files that are attached to a comment (`Input.file`)
 /// - Accounts, with a page to sign in: see `accounts.blood`
+/// - Tables that change from version to version: see `schema.blood`
+/// - Settings from the environment or `.env`, and a log: see `settings.blood`
 /// - A REST API with a token for scripts (`Lane.run_api`): see `api.blood`
 /// - Writes that a script can send again without doing them twice: see `once.blood`
 /// - Tabs that carry on after a restart (`KeptApp`)
@@ -12,431 +14,12 @@
 ///     TICKETS_TOKEN=secret just run tickets
 ///     curl localhost:8088/api/tickets -H 'Authorization: Bearer secret' -d '{"title":"Disk is full"}'
 ///
+/// The pages are in `pages.blood`, and the threads with the database in `work.blood`.
+///
 /// It writes `tickets.db` in the folder it is started in. Everyone with an account can change everything.
 namespace tickets
 
-@derive(std.Json, Copy)
-pub enum Page {
-    List
-    New
-    One { id: i64 }
-    /// `wrong` after a try that failed.
-    SignIn { wrong: bool }
-}
-
-/// What was typed. It is kept until it is saved, and shown again if that fails.
-@derive(Default, std.Json)
-pub struct Draft { title: str = "", text: str = "" }
-
-@derive(std.Json)
-pub struct Board {
-    /// The login of the browser, as the database knows it. Empty when there is none.
-    login: str = ""
-    /// Who that is. Only the database says so: see `accepts`.
-    user: str = ""
-    /// Whether the database has said it.
-    known: bool = false
-    /// Ticks since it was asked.
-    asked: u64 = 0
-    page: Page
-    /// Where to go after signing in.
-    next: str = "/"
-    /// Tickets in this state are listed. Empty means all.
-    filter: str = ""
-    tickets: Vec<Ticket> = []
-    /// The ticket of the page, once it is read.
-    shown: Option<Ticket> = .None
-    comments: Vec<Comment> = []
-    /// Still reading.
-    loading: bool = true
-    draft: Draft = Draft {}
-    saving: Option<Draft> = .None
-    problem: str = ""
-}
-
-impl Default for Board { fn default() -> Board { Board { page: .List } } }
-
-@derive(std.Json)
-pub enum Msg {
-    /// From the page.
-    Create
-    Move { id: i64, state: str }
-    Say
-    /// For `Work`: `Who` asks whose login it is, and `Do` works for whoever that is.
-    Who { login: str }
-    Do { login: str, job: Job }
-    /// Its answers. `You` with no name means: signed out.
-    You { name: str }
-    Offline
-    All { tickets: Vec<Ticket> }
-    One { ticket: Ticket, comments: Vec<Comment> }
-    Missing { id: i64 }
-    Saved
-    Unsaved { why: str }
-    /// Published by whoever changed something: `Work` or the API.
-    Changed { ticket: Ticket }
-    Said { ticket: i64, comment: Comment }
-}
-
-/// What the database does for somebody.
-@derive(std.Json)
-pub enum Job {
-    Read
-    ReadOne { id: i64 }
-    Make { title: str, text: str }
-    Move { id: i64, state: str }
-    Say { id: i64, text: str, log: Option<dreyri.File> }
-}
-
-/// Ticks between two looks whether the login still holds, so that a removed account is out after a minute.
-priv const LOOK_AFTER: u64 = 60
-
-priv const OFFLINE: str = "The database did not answer. Try again"
-
-impl dreyri.Live<Msg> for Board {
-    fn title(m: Board) -> str {
-        match m.page {
-            .List => "Tickets"
-            .New => "New ticket"
-            .SignIn(_) => "Sign in"
-            .One(id) => if m.shown is .Some(t) { "#$id ${t.title}" } else { "#$id" }
-        }
-    }
-
-    fn style(_m: Board) -> str { STYLE.clone() }
-
-    /// Without this a client could send `You` with any name it likes.
-    fn accepts(m: Board, msg: Msg) -> bool { m.user != "" && (msg is .Create || msg is .Move { .. } || msg is .Say) }
-
-    fn recognise(mut m: Board, cookie: str) { m.login = login_id(cookie) }
-
-    fn start(mut m: Board, mut fx: dreyri.Effects<Msg>) {
-        if m.login == "" { m.known = true; return }
-        fx.subscribe(login_topic(m.login))
-        look(mut m, mut fx)
-    }
-
-    fn tick(mut m: Board, mut fx: dreyri.Effects<Msg>) -> bool {
-        m.asked = m.asked.saturating_add(1)
-        if m.login != "" && m.asked >= LOOK_AFTER { look(mut m, mut fx) }
-        false
-    }
-
-    fn visit(mut m: Board, url: dreyri.Url, mut fx: dreyri.Effects<Msg>) -> bool {
-        let next: Page = .List
-        if url.at("/") is .Some(_) {
-            let state = url.get("state")
-            m.filter = if is_state(state) { state } else { "" }
-            m.next = if m.filter == "" { "/" } else { "/?state=${m.filter}" }
-        } else if url.at("/new") is .Some(_) {
-            next = .New
-            m.next = "/new"
-        } else if url.at("/sign-in") is .Some(_) {
-            next = .SignIn(url.get("problem") == "wrong")
-            m.next = back_to(url.get("next"))
-        } else if url.at("/tickets/{id}") is .Some(p) {
-            let id = std.num.parse_i64(p.get("id")) ?? return false
-            next = .One(id)
-            m.next = "/tickets/$id"
-        } else { return false }
-        if m.page is .One(id) { fx.unsubscribe(topic(id)) }
-        m.problem = ""
-        m.draft = Draft {}
-        m.shown = .None
-        m.comments = []
-        m.page = next
-        if m.user != "" { read_page(mut m, mut fx) }
-        true
-    }
-
-    fn update(mut m: Board, msg: Msg, input: dreyri.Input, mut fx: dreyri.Effects<Msg>) {
-        match msg {
-            .Create => {
-                let typed = Draft { title: input.get("title").trim(), text: input.get("text").trim() }
-                m.problem = refusal(typed.title, typed.text)
-                if m.problem != "" { m.draft = typed; return }
-                ask(m, Job.Make { title: typed.title.clone(), text: typed.text.clone() }, mut fx)
-                wait_for(mut m, typed)
-            }
-            .Move { id, state } => {
-                if m.page is .One(here) && here == id && is_state(state) { ask(m, Job.Move { id, state: state.clone() }, mut fx) }
-            }
-            .Say => {
-                let id = if m.page is .One(id) { id } else { return }
-                let typed = Draft { text: input.get("text").trim() }
-                let log = input.file("log")
-                m.problem = unsayable(typed.text, log)
-                if m.problem != "" { m.draft = typed; return }
-                ask(m, Job.Say { id, text: typed.text.clone(), log }, mut fx)
-                wait_for(mut m, typed)
-            }
-            .You(name) => {
-                m.known = true
-                if m.problem == OFFLINE { m.problem = "" }
-                if name == m.user { return }
-                if name == "" { leave(mut m, mut fx); return }
-                m.user = name.clone()
-                // Subscribe before reading, so that nothing is missed in between.
-                fx.subscribe("tickets")
-                ask(m, Job.Read, mut fx)
-                read_page(mut m, mut fx)
-            }
-            .Offline => m.problem = OFFLINE.clone()
-            .All(tickets) => { m.tickets = tickets.clone(); if m.page is .List { m.loading = false } }
-            .One { ticket, comments } => if m.page is .One(id) && id == ticket.id {
-                m.loading = false
-                m.shown = .Some(ticket.clone())
-                m.comments = comments.clone()
-            }
-            .Missing(gone) => if m.page is .One(id) && id == gone { m.loading = false }
-            .Saved => {
-                m.saving = .None
-                m.problem = ""
-            }
-            .Unsaved(why) => {
-                m.loading = false
-                m.problem = why.clone()
-                if m.saving is .Some(d) { m.draft = d.clone() }
-                m.saving = .None
-            }
-            .Changed(ticket) => {
-                put(mut m.tickets, ticket)
-                if m.page is .One(id) && id == ticket.id && m.shown is .Some(_) { m.shown = .Some(ticket.clone()) }
-            }
-            .Said { ticket, comment } => if m.page is .One(id) && id == ticket {
-                for c in m.comments { if c.id == comment.id { return } }
-                m.comments.push(comment.clone())
-            }
-            .Who(_) | .Do { .. } => {}
-        }
-    }
-
-    fn view(m: Board, mut v: dreyri.View<Msg>) {
-        if m.user == "" {
-            if m.known { sign_in_page(m, mut v) } else { v.leaf("p", [], if m.problem != "" { m.problem.clone() } else { "One moment" }) }
-            return
-        }
-        v.el("nav", [], { mut v =>
-            v.link([], "/", "Tickets")
-            v.link([], "/new", "New ticket")
-            v.el("form", [("id", "sign-out"), ("method", "post"), ("action", "/api/sign-out")], { mut v =>
-                v.leaf("span", [("id", "user")], m.user)
-                v.leaf("button", [], "Sign out")
-            })
-        })
-        match m.page {
-            .SignIn(_) => v.leaf("h1", [], "You are signed in")
-            .List => list(m, mut v)
-            .New => {
-                v.leaf("h1", [], "New ticket")
-                v.form([("id", "new")], Msg.Create, { mut v =>
-                    v.field([("maxlength", "100"), ("autocomplete", "off")], name: "title", label: "Title", value: m.draft.title.clone(), error: m.problem.clone())
-                    area(mut v, "Description", m.draft.text, "5000")
-                    v.leaf("button", [], "Create")
-                })
-                if m.saving is .None && m.tickets.len() > 0 { v.link([("id", "last")], "/tickets/${m.tickets[0].id}", "Newest: ${m.tickets[0].title}") }
-            }
-            .One(id) => if m.shown is .Some(t) { ticket_page(m, t, mut v) } else {
-                v.leaf("h1", [], if m.loading { "#$id" } else if m.problem != "" { m.problem.clone() } else { "There is no ticket #$id" })
-            }
-        }
-    }
-}
-
-priv fn look(mut m: Board, mut fx: dreyri.Effects<Msg>) {
-    m.asked = 0
-    fx.ask(Msg.Who { login: m.login.clone() }, Msg.Offline)
-}
-
-/// Each job names the login, and `Work` looks it up again: one that ended a second ago does nothing more.
-priv fn ask(m: Board, job: Job, mut fx: dreyri.Effects<Msg>) {
-    fx.ask(Msg.Do { login: m.login.clone(), job: job.clone() }, Msg.Unsaved { why: OFFLINE.clone() })
-}
-
-/// Asks for what the page shows, besides the list.
-priv fn read_page(mut m: Board, mut fx: dreyri.Effects<Msg>) {
-    if m.page is .One(id) {
-        m.loading = true
-        fx.subscribe(topic(id))
-        ask(m, Job.ReadOne { id }, mut fx)
-    }
-}
-
-/// Signed out: nothing of what was read may stay in the page, and nothing more may come.
-priv fn leave(mut m: Board, mut fx: dreyri.Effects<Msg>) {
-    fx.unsubscribe("tickets")
-    if m.page is .One(id) { fx.unsubscribe(topic(id)) }
-    m = Board { page: m.page, filter: m.filter.clone(), next: m.next.clone(), known: true }
-}
-
-/// An ordinary form: the answer sets the cookie. See `Door`.
-priv fn sign_in_page(m: Board, mut v: dreyri.View<Msg>) {
-    v.leaf("h1", [], "Sign in")
-    v.el("form", [("id", "sign-in"), ("method", "post"), ("action", "/api/sign-in")], { mut v =>
-        v.void("input", [("type", "hidden"), ("name", "next"), ("value", m.next.clone())])
-        v.field([("autocomplete", "username"), ("required", "")], name: "name", label: "Name")
-        v.field([("type", "password"), ("autocomplete", "current-password"), ("required", "")], name: "password", label: "Password")
-        if m.page is .SignIn(wrong) && wrong { v.leaf("p", [("class", "error"), ("role", "alert")], "The name or the password is wrong. After ten wrong ones, wait 15 minutes.") }
-        v.leaf("button", [], "Sign in")
-    })
-}
-
-/// The form is empty while its text is on the way to the database.
-priv fn wait_for(mut m: Board, typed: Draft) {
-    m.saving = .Some(typed.clone())
-    m.draft = Draft {}
-}
-
-/// Why this can't be said, or `""`.
-priv fn unsayable(text: str, log: Option<dreyri.File>) -> str {
-    if text.len() > 5000 { return "The comment is too long" }
-    if log is .Some(f) { return if f.path == "" { "That file is too large" } else { "" } }
-    if text == "" { "Write something, or attach a log" } else { "" }
-}
-
-/// Replaces the ticket with the same id, or puts a new one on top.
-priv fn put(mut all: Vec<Ticket>, one: Ticket) {
-    let next: Vec<Ticket> = []
-    let found = false
-    for t in all { if t.id == one.id { next.push(one.clone()); found = true } else { next.push(t.clone()) } }
-    if !found && (all.len() == 0 || one.id > all[0].id) { let _ = try next.insert(0, one.clone()) }
-    while next.len() > SHOWN.to_u64() { let _ = try next.pop() }
-    all = next
-}
-
-priv fn name_of(state: str) -> str { if state == "open" { "Open" } else if state == "doing" { "In progress" } else { "Done" } }
-
-priv fn list(m: Board, mut v: dreyri.View<Msg>) {
-    v.leaf("h1", [], "Tickets")
-    v.el("div", [("id", "filter")], { mut v =>
-        for state in ["", "open", "doing", "done"] {
-            let n: u64 = 0
-            for t in m.tickets { if state == "" || t.state == state { n += 1 } }
-            let label = if state == "" { "All" } else { name_of(state) }
-            v.link([("aria-current", if state == m.filter { "page" } else { "false" })], if state == "" { "/" } else { "/?state=$state" }, "$label ($n)")
-        }
-    })
-    if m.problem != "" { v.leaf("p", [("class", "error"), ("role", "alert")], m.problem) }
-    v.el("ul", [("id", "tickets")], { mut v =>
-        for t in m.tickets {
-            if m.filter != "" && t.state != m.filter { continue }
-            v.el("li", [("id", "t${t.id}")], { mut v =>
-                v.leaf("span", [("class", "state ${t.state}")], name_of(t.state))
-                v.link([], "/tickets/${t.id}", t.title)
-                if t.comments > 0 { v.leaf("small", [], if t.comments == 1 { "1 comment" } else { "${t.comments} comments" }) }
-            })
-        }
-    })
-    if !m.loading && m.tickets.len() == 0 { v.leaf("p", [], "No tickets yet.") }
-}
-
-priv fn ticket_page(m: Board, t: Ticket, mut v: dreyri.View<Msg>) {
-    v.leaf("h1", [], t.title)
-    v.el("div", [("id", "state"), ("role", "group"), ("aria-label", "State")], { mut v =>
-        for state in ["open", "doing", "done"] {
-            v.button([("aria-pressed", if state == t.state { "true" } else { "false" })], name_of(state), Msg.Move { id: t.id, state: state.clone() })
-        }
-    })
-    if t.text != "" { v.leaf("p", [("class", "text")], t.text) }
-    v.el("ol", [("id", "comments")], { mut v =>
-        for c in m.comments {
-            v.el("li", [("id", "c${c.id}")], { mut v =>
-                v.leaf("strong", [], c.who)
-                v.leaf(if c.log == 1 { "pre" } else { "p" }, [("class", "text")], c.text)
-            })
-        }
-    })
-    v.form([("id", "say")], Msg.Say, { mut v =>
-        area(mut v, "Comment", m.draft.text, "5000")
-        v.field([("type", "file"), ("accept", "text/*,.log")], name: "log", label: "A log file, up to 1 MB")
-        if m.problem != "" { v.leaf("p", [("class", "error"), ("role", "alert")], m.problem) }
-        v.leaf("button", [], "Comment")
-    })
-}
-
-priv fn area(mut v: dreyri.View<Msg>, label: str, value: str, most: str) {
-    v.leaf("label", [("for", "text")], label)
-    v.leaf("textarea", [("id", "text"), ("name", "text"), ("rows", "4"), ("maxlength", most.clone())], value)
-}
-
-priv const STYLE: str = "body{font:17px/1.5 system-ui;margin:2rem auto;max-width:42rem;padding:0 1rem;color:#1c1917;background:#fafaf9}nav,#filter,#state,#sign-out{display:flex;flex-wrap:wrap;gap:1rem}#state{gap:.4rem;margin-bottom:1rem}nav{align-items:center;border-bottom:1px solid #e7e5e4;padding-bottom:.6rem}a{color:#9f1239}a[aria-current=page]{font-weight:700;text-decoration:none}h1{font-size:1.5rem;overflow-wrap:anywhere}ul,ol{list-style:none;padding:0}#tickets li{display:flex;gap:.7rem;align-items:baseline;padding:.6rem 0;border-bottom:1px solid #e7e5e4}#tickets a{flex:1;overflow-wrap:anywhere}small{color:#57534e}.state{font-size:.8rem;padding:.1rem .5rem;border-radius:1rem;white-space:nowrap}.open{background:#fee2e2;color:#991b1b}.doing{background:#fef3c7;color:#92400e}.done{background:#dcfce7;color:#166534}#comments li{padding:.7rem 0;border-top:1px solid #e7e5e4}.text{white-space:pre-wrap;overflow-wrap:anywhere;margin:.2rem 0}pre{font-size:.8rem;background:#f5f5f4;padding:.7rem;max-height:16rem;overflow:auto}form{display:grid;gap:.4rem;margin:1.5rem 0}input,textarea,button{font:inherit;padding:.4rem .7rem}input[type=file]{padding-left:0}#sign-out{margin:0 0 0 auto;align-items:center;gap:.6rem}#sign-out button{font-size:.8rem}button{justify-self:start;border:1px solid #a8a29e;border-radius:.3rem;background:#fff;color:inherit}button[aria-pressed=true]{background:#1c1917;color:#fff}.error{color:#b91c1c;margin:0}#dreyri[data-uploading]::after{content:'Sending the file: ' attr(data-uploading) '%'}#dreyri[data-failed]::after{content:'The server could not be reached. Try again.';color:#b91c1c}"
-
-/// The work for one message, on the thread of the pages' database.
-priv fn work_on(msg: Msg) -> Msg needs { sql.Db, std.sys.Clock, std.sys.Fs, dreyri.Topics } fails { sql.Error } {
-    match msg {
-        .Who(login) => Msg.You { name: who(login)? }
-        .Do { login, job } => {
-            let user = who(login)?
-            if user == "" { Msg.You { name: user } } else { do_job(job, user)? }
-        }
-        _ => Msg.Offline
-    }
-}
-
-priv fn do_job(job: Job, user: str) -> Msg needs { sql.Db, std.sys.Fs, dreyri.Topics } fails { sql.Error } {
-    match job {
-        .Read => Msg.All { tickets: all()? }
-        .ReadOne(id) => if one(id)? is .Some(ticket) { Msg.One { ticket: ticket.clone(), comments: comments(id)? } } else { Msg.Missing { id } }
-        .Make { title, text } => { let _ = create(title, text)?; Msg.Saved }
-        .Move { id, state } => if is_state(state) && move_to(id, state)? is .Some(_) { Msg.Saved } else { Msg.Missing { id } }
-        .Say { id, text, log } => {
-            let end = ""
-            if log is .Some(f) {
-                let bytes = std.sys.Fs.read(f.path) catch { std.sys.IoError { .. } => return Msg.Unsaved { why: "The file did not arrive. Try again" } }
-                end = log_text(bytes) ?? return Msg.Unsaved { why: "That file is not text" }
-            }
-            if text != "" && !say(id, user, text, false)? { return Msg.Unsaved { why: "There is no room for more comments" } }
-            if end != "" && !say(id, user, end, true)? { return Msg.Unsaved { why: "There is no room for more comments" } }
-            Msg.Saved
-        }
-    }
-}
-
-priv layer Database: dreyri.Work needs { sql.Db, std.sys.Clock, std.sys.Fs, std.sys.Stdio, dreyri.Topics } {
-    fn work(job: str) -> Option<str> {
-        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
-        let answer = work_on(msg) catch { err => { std.sys.Stdio.eprintln("tickets: the database refused ($err)"); return .None } }
-        .Some(std.json.encode<Msg>(answer))
-    }
-}
-
-/// Works for the pages until the lane is closed. `false` when the database was busy: opening it doesn't wait for
-/// the other thread that opens it.
-priv fn worked(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
-    try {
-        provide { sql.sqlite.Open("tickets.db", .{}), dreyri.Topics.On(lane), Database } {
-            sql.exec_script(SCHEMA)?
-            sql.exec_script(ACCOUNTS)?
-            lane.run()
-        }
-    } catch {
-        sql.Error.Busy => return false
-        err => std.sys.Stdio.eprintln("tickets: could not open tickets.db ($err)")
-    }
-    true
-}
-
-/// The same for the API: with `reads` for calls that only read, and otherwise for those that write.
-priv fn answered(lane: dreyri.Lane, token: str, reads: bool) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
-    try {
-        provide { sql.sqlite.Open("tickets.db", .{}), dreyri.Topics.On(lane), Once(token.clone()), Door } {
-            sql.exec_script(SCHEMA)?
-            sql.exec_script(ACCOUNTS)?
-            sql.exec_script(ANSWERS)?
-            try { if reads { lane.run_reads()? } else { lane.run_api()? } } catch { err => std.sys.Stdio.eprintln("tickets: the routes of the API clash (${std.text.show(err)})") }
-        }
-    } catch {
-        sql.Error.Busy => return false
-        err => std.sys.Stdio.eprintln("tickets: could not open tickets.db ($err)")
-    }
-    true
-}
-
-priv fn nap() {
-    let never = std.sync.WaitFlag.new()
-    let _ = never.wait_timeout(10_000_000)
-    never.close()
-}
+priv const DATABASE: str = "tickets.db"
 
 @derive(dreyri.KeptApp)
 priv struct App { model: Board, msg: Msg }
@@ -454,27 +37,50 @@ priv fn change_accounts(args: Vec<str>) -> str needs { std.sys.Clock, std.sys.Fs
     }
     for _ in 0..500 {
         try {
-            provide { sql.sqlite.Open("tickets.db", .{}) } {
-                sql.exec_script(ACCOUNTS)?
+            provide { sql.sqlite.Open(DATABASE, .{}) } {
+                let _ = sql.migrate(migrations())?
                 if args[0] == "add" { set_user(args[1], password)? } else { remove_user(args[1])? }
             }
             return "done"
         } catch {
             sql.Error.Busy => nap()
             std.os.Errno { .. } => return "no random numbers"
-            err => return "could not change tickets.db ($err)"
+            err => return "could not change $DATABASE ($err)"
         }
     }
-    "tickets.db is busy"
+    "$DATABASE is busy"
 }
 
-pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+/// Brings the tables up to date, before anything else opens the database. The answer is what went wrong, or `""`.
+priv fn prepare() -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.Log } {
+    for _ in 0..500 {
+        try {
+            let steps = provide { sql.sqlite.Open(DATABASE, .{}) } { sql.migrate(migrations())? }
+            if steps > 0 { std.Log.info("the tables are up to date", [.Uint("steps", steps)]) }
+            return ""
+        } catch {
+            sql.Error.Busy => nap()
+            err => return "could not prepare $DATABASE ($err)"
+        }
+    }
+    "$DATABASE is busy"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
     let limits = dreyri.Limits { max_upload: 1_000_000, max_uploads: 1 }
-    provide { std.sys.Host, std.tasks.PoolTasks, App.Live(dreyri.Store.with_limits<Board>(limits)) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), App.Live(dreyri.Store.with_limits<Board>(limits)) } {
         let args = std.os.args()
-        if args.len() > 0 { std.sys.Stdio.eprintln(change_accounts(args)); return }
-        let token = std.sys.Env.var("TICKETS_TOKEN") ?? ""
-        if token == "" { std.sys.Stdio.eprintln("TICKETS_TOKEN is not set, so the API refuses everyone") }
+        if args.len() > 0 {
+            let said = change_accounts(args)
+            std.sys.Stdio.eprintln(said)
+            return if said == "done" { 0 } else { 1 }
+        }
+        let set = settings() catch { err => { std.Log.error("$err"); return 2 } }
+        let token = ""
+        if set.token is .Some(t) { token = t.expose().to_owned() }
+        if token == "" { std.Log.warn("TICKETS_TOKEN is not set, so the API refuses everyone") }
+        let problem = prepare()
+        if problem != "" { std.Log.error(problem); return 1 }
         let lane = dreyri.Lane.new()
         defer lane.release()
         scope {
@@ -491,53 +97,9 @@ pub fn main() fails { std.sys.IoError, http.RouteConflict } {
             let reader_2 = fork { for _ in 0..500 { if answered(lane, token, true) { break }; nap() } }
             defer std.tasks.Task.join_ok(move reader_2)
             defer lane.close()
-            std.sys.Stdio.eprintln("http://localhost:8088")
-            dreyri.serve_with(8088, lane, dreyri.Options { keep: "tickets.json", uploads: "uploads-tickets", api: "/api", cookie: COOKIE.clone() })?
+            std.Log.info("http://localhost:${set.port}")
+            dreyri.serve_with(set.port, lane, dreyri.Options { keep: "tickets.json", uploads: "uploads-tickets", api: "/api", address_header: set.address_header.clone(), cookie: COOKIE.clone() })?
         }
     }
-}
-
-priv fn typed(name: str, value: str) -> dreyri.Input { dreyri.Input { fields: [dreyri.Field { name: name.clone(), value: value.clone() }] } }
-
-test "a ticket that could not be saved is given back" {
-    let m: Board = Default.default()
-    m.page = .New
-    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
-    dreyri.Live.update(mut m, Msg.Create, typed("text", "no title"), mut fx)
-    assert m.problem == "Give the ticket a title" && m.draft.text == "no title"
-    dreyri.Live.update(mut m, Msg.Create, typed("title", "Mail"), mut fx)
-    assert m.problem == "" && m.draft.title == ""
-    dreyri.Live.update(mut m, Msg.Unsaved { why: "no" }, dreyri.Input {}, mut fx)
-    assert m.problem == "no" && m.draft.title == "Mail"
-}
-
-test "only the database says who somebody is, and what was read goes with them" {
-    let m: Board = Default.default()
-    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
-    for forged in [Msg.You { name: "ada" }, Msg.Create, Msg.Do { login: "x", job: Job.Read }] { assert !m.accepts(forged) }
-    dreyri.Live.recognise(mut m, "token")
-    assert m.login != "" && m.login != "token"
-    m.page = .One(5)
-    dreyri.Live.update(mut m, Msg.You { name: "ada" }, dreyri.Input {}, mut fx)
-    assert m.user == "ada" && m.accepts(Msg.Create) && !m.accepts(Msg.You { name: "eve" })
-    let t = Ticket { id: 5, title: "a", text: "", state: "open", comments: 0 }
-    dreyri.Live.update(mut m, Msg.One { ticket: t.clone(), comments: [] }, dreyri.Input {}, mut fx)
-    dreyri.Live.update(mut m, Msg.All { tickets: [t] }, dreyri.Input {}, mut fx)
-    dreyri.Live.update(mut m, Msg.You { name: "" }, dreyri.Input {}, mut fx)
-    assert m.user == "" && m.login == "" && m.tickets.len() == 0 && m.shown is .None && !m.accepts(Msg.Create)
-}
-
-test "changes from others land in the list and on the page, once" {
-    let m: Board = Default.default()
-    let fx: dreyri.Effects<Msg> = dreyri.Effects.new()
-    let t = Ticket { id: 5, title: "a", text: "", state: "open", comments: 0 }
-    m.page = .One(5)
-    dreyri.Live.update(mut m, Msg.One { ticket: t, comments: [] }, dreyri.Input {}, mut fx)
-    for _ in 0..2 { dreyri.Live.update(mut m, Msg.Changed { ticket: Ticket { id: 5, title: "a", text: "", state: "done", comments: 1 } }, dreyri.Input {}, mut fx) }
-    dreyri.Live.update(mut m, Msg.Changed { ticket: Ticket { id: 6, title: "b", text: "", state: "open", comments: 0 } }, dreyri.Input {}, mut fx)
-    assert m.tickets.len() == 2 && m.tickets[0].id == 6 && m.tickets[1].state == "done"
-    assert m.shown is .Some(s) && s.state == "done"
-    let c = Comment { id: 1, who: "Ada", text: "x", log: 0 }
-    for id in [5i64, 5, 6] { dreyri.Live.update(mut m, Msg.Said { ticket: id, comment: c.clone() }, dreyri.Input {}, mut fx) }
-    assert m.comments.len() == 1
+    0
 }

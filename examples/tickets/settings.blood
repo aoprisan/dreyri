@@ -1,0 +1,30 @@
+/// The settings: from the environment, or else from the file `.env` in the folder the app is started in.
+namespace tickets
+
+@derive(config.Config)
+pub struct Settings {
+    @config.Config(env: "PORT")
+    port: u16 = 8088
+    /// What scripts show to use the API. Without one the API refuses everyone.
+    @config.Config(env: "TICKETS_TOKEN")
+    token: Option<std.Redacted<str>> = .None
+    /// Behind a proxy: the header in which it says who the client is. Only set it when a proxy writes that header.
+    @config.Config(env: "ADDRESS_HEADER")
+    address_header: str = ""
+}
+
+pub fn settings() -> Settings needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
+    config.Loader.new().with_dotenv_file(".env", true).with_env_keys(["PORT", "TICKETS_TOKEN", "ADDRESS_HEADER"]).decode<Settings>()?
+}
+
+test "a setting that makes no sense is named, and a token is never shown" {
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        assert settings()?.port == 8088
+        std.sys.Fs.write(".env", b"PORT=9000\nTICKETS_TOKEN=hush\n")?
+        let set = settings()?
+        assert set.port == 9000 && !"${set.token}".contains("hush")
+        std.sys.Fs.write(".env", b"PORT=many\n")?
+        let why = try { let _ = settings()?; "" } catch { err => "$err" }
+        assert why.contains("PORT")
+    }
+}

@@ -67,6 +67,18 @@ just run tickets  # http://localhost:8088, a complete app with accounts: see the
 just test
 ```
 
+## Start an app of your own
+
+```sh
+just new ../myapp
+```
+
+This makes a complete app that stands on its own: pages, accounts, a database with migrations, a REST API, settings,
+a log, tests, and files for systemd and Caddy. It is the `tickets` example under your name, with a guide for you
+and your coding agent on how to add a feature. See [`starter/`](starter/new.py).
+
+## Learn
+
 Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file, kept in a database. [Four more](docs/tutorials/README.md) add pages, files, a REST API and accounts. To put an app online, read [the guide](docs/DEPLOY.md). Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
 
 dreyri is [MIT licensed](LICENSE).

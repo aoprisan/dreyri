@@ -10,6 +10,7 @@ Dreyri runs the model, messages, update logic, and view on the server. The brows
 - `just run counter` starts the counter example. Use `just build` to compile example binaries into `bin/`.
 - `just check`, `just lint`, and `just test` provide quick feedback during development.
 - `just tutorials` builds and tests apps extracted from the tutorial pages.
+- `just starter` makes a new app with `just new` and tests it on its own.
 - Run `just gate` before committing. Its browser checks require Python Playwright and Chromium. Install them with `pip install playwright` and `playwright install chromium`.
 
 ## Style and testing

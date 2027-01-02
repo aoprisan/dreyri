@@ -1,0 +1,27 @@
+export PATH := env("HOME") / ".blood/bin:" + env("PATH")
+
+default:
+    @just --list
+
+# Install the pinned Blood compiler into ~/.blood
+setup:
+    curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/vBLOOD_VERSION/tools/install/install.sh -o /tmp/blood-install.sh
+    sh /tmp/blood-install.sh --version BLOOD_VERSION
+    blood pkg fetch
+
+# Start the app, or `just run add NAME` and `just run remove NAME` for accounts
+run *ARGS:
+    blood run myapp.main {{ if ARGS == "" { "" } else { "-- " + ARGS } }}
+
+test *ARGS:
+    blood test {{ARGS}}
+
+# One after the other: Blood cancels one of them when they overlap
+ci:
+    blood check --all-errors
+    blood test
+    blood lint
+
+# The program for the server
+build:
+    blood build --release myapp.main -o myapp
