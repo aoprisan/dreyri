@@ -66,22 +66,25 @@ pub fn move_to(id: i64, state: str) -> Option<Ticket> needs { sql.Db, dreyri.Top
 
 /// `false` when there is no such ticket, or no room for more.
 pub fn say(id: i64, who: str, text: str, log: bool) -> bool needs { sql.Db, dreyri.Topics } fails { sql.Error } {
-    let flag: i64 = if log { 1 } else { 0 }
     // The comment and the count of them change together, or neither does.
-    let new_id = sql.tx_write(|mut t: sql.Tx| -> i64 {
-        provide { sql.InTx(t.id()) } {
-            let room = sql.exec("UPDATE tickets SET comments = comments + 1 WHERE id = ? AND comments < ?", [sql.int(id), sql.int(MAX_COMMENTS)])?
-            let made: i64 = 0
-            if room > 0 {
-                for r in sql.query_as<NewId>("INSERT INTO comments(ticket, who, text, log) VALUES(?, ?, ?, ?) RETURNING id", [sql.int(id), sql.text(who), sql.text(text), sql.int(flag)])? { made = r.id }
-            }
-            made
-        }
-    })?
-    if new_id == 0 { return false }
-    dreyri.publish(topic(id), Msg.Said { ticket: id, comment: Comment { id: new_id, who: who.clone(), text: text.clone(), log: flag } })
+    let made = sql.tx_write(|mut t: sql.Tx| -> Option<Comment> { provide { sql.InTx(t.id()) } { add_comment(id, who, text, log)? } })?
+    if made is .Some(comment) { tell_comment(id, comment)?; true } else { false }
+}
+
+/// Only inside a transaction. Once that has ended well, `tell_comment` shows the comment to the open tabs.
+priv fn add_comment(id: i64, who: str, text: str, log: bool) -> Option<Comment> needs { sql.Db } fails { sql.Error } {
+    let flag: i64 = if log { 1 } else { 0 }
+    let room = sql.exec("UPDATE tickets SET comments = comments + 1 WHERE id = ? AND comments < ?", [sql.int(id), sql.int(MAX_COMMENTS)])?
+    if room == 0 { return .None }
+    for r in sql.query_as<NewId>("INSERT INTO comments(ticket, who, text, log) VALUES(?, ?, ?, ?) RETURNING id", [sql.int(id), sql.text(who), sql.text(text), sql.int(flag)])? {
+        return .Some(Comment { id: r.id, who: who.clone(), text: text.clone(), log: flag })
+    }
+    .None
+}
+
+priv fn tell_comment(id: i64, comment: Comment) needs { sql.Db, dreyri.Topics } fails { sql.Error } {
+    dreyri.publish(topic(id), Msg.Said { ticket: id, comment: comment.clone() })
     let _ = tell(id)?
-    true
 }
 
 /// Sends the ticket as it is now to the list, and to the tabs that show it.

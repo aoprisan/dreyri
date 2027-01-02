@@ -75,7 +75,8 @@ just new ../myapp
 
 This makes a complete app that stands on its own: pages, accounts, a database with migrations, a REST API, settings,
 a log, tests, and files for systemd and Caddy. It is the `tickets` example under your name, with a guide for you
-and your coding agent on how to add a feature. See [`starter/`](starter/new.py).
+and your coding agent on how to add a feature. With `--ai` at the end, Claude also writes the first comment on each
+ticket, if you give it a key. See [`starter/`](starter/new.py).
 
 ## Learn
 

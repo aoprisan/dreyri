@@ -42,7 +42,7 @@ change what `run` does with input. `just gate` must pass before every commit.
 | `dreyri/server.blood` | HTTP routes, streams, ticker, `serve` |
 | `dreyri/client.blood` | The browser script, as a string |
 | `examples/` | `counter` (push), `todo` (forms, keyed lists), `chat` (topics), `notes` (pages, field errors, search as you type), `guestbook` (SQLite; the result of the tutorial, so change both), `words` (files), `board` (REST API with a token), `tickets` (a complete app with accounts that uses all of it) |
-| `starter/` | `just new PATH`: `new.py` makes an app out of `examples/tickets` and `starter/app/`, and `check.py` tests one (`just starter`). What you change in `tickets` is in every new app, so keep `starter/app/AGENTS.md` true |
+| `starter/` | `just new PATH`: `new.py` makes an app out of `examples/tickets` and `starter/app/`, with `--ai` also `starter/ai/`, and `check.py` tests one (`just starter`). What you change in `tickets` is in every new app, so keep `starter/app/AGENTS.md` true |
 | `docs/tutorials/` | One small app for each page. `just tutorials` compiles and tests the code blocks, in order |
 | `e2e/jobs/` | An app for the browser checks of `Lane` |
 | `e2e/e2e.py` | Playwright checks against the built examples |

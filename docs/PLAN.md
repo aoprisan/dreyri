@@ -160,10 +160,12 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: the gate makes an app, tests it alone and gets an answer from its API, and a coding agent that sees only the
   new app adds a feature with tests.
 
-## 20. Work that outlives a crash
-- An addition for the new app: a job that asks Claude about each ticket, with strigoi and kvasir. Tried once by hand:
-  killed after the answer and before it was kept, the job finished without asking again.
-- Compiled and tested like the rest, not only described.
+## 20. Work that outlives a crash (done)
+- `just new PATH --ai` adds `starter/ai/assistant.blood`: Claude writes the first comment on each ticket, with strigoi and
+  kvasir. The generator puts the lines it needs into the other files, and stops when it doesn't find their places.
+- It is a thread of the app and not a second program, so its comments reach the open tabs like any other.
+- Compiled and tested like the rest: `just starter` stops the app while it waits for a stand-in of the API, starts it
+  again, and kills it after the answer. Not tried with a real key.
 
 ## Not planned
 An ORM, accounts as part of dreyri (`examples/tickets` shows how an app has them) or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.
