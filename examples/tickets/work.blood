@@ -1,0 +1,74 @@
+/// The threads with a database: one for the pages, and some for the API.
+namespace tickets
+
+/// The work for one message, on the thread of the pages' database.
+priv fn work_on(msg: Msg) -> Msg needs { sql.Db, std.sys.Clock, std.sys.Fs, dreyri.Topics } fails { sql.Error } {
+    match msg {
+        .Who(login) => Msg.You { name: who(login)? }
+        .Do { login, job } => {
+            let user = who(login)?
+            if user == "" { Msg.You { name: user } } else { do_job(job, user)? }
+        }
+        _ => Msg.Offline
+    }
+}
+
+priv fn do_job(job: Job, user: str) -> Msg needs { sql.Db, std.sys.Fs, dreyri.Topics } fails { sql.Error } {
+    match job {
+        .Read => Msg.All { tickets: all()? }
+        .ReadOne(id) => if one(id)? is .Some(ticket) { Msg.One { ticket: ticket.clone(), comments: comments(id)? } } else { Msg.Missing { id } }
+        .Make { title, text } => { let _ = create(title, text)?; Msg.Saved }
+        .Move { id, state } => if is_state(state) && move_to(id, state)? is .Some(_) { Msg.Moved } else { Msg.Missing { id } }
+        .Say { id, text, log } => {
+            let end = ""
+            if log is .Some(f) {
+                let bytes = std.sys.Fs.read(f.path) catch { std.sys.IoError { .. } => return Msg.Unsaved { why: "The file did not arrive. Try again" } }
+                end = log_text(bytes) ?? return Msg.Unsaved { why: "That file is not text" }
+            }
+            if text != "" && !say(id, user, text, false)? { return Msg.Unsaved { why: "There is no room for more comments" } }
+            if end != "" && !say(id, user, end, true)? { return Msg.Unsaved { why: "There is no room for more comments" } }
+            Msg.Saved
+        }
+    }
+}
+
+priv layer Database: dreyri.Work needs { sql.Db, std.sys.Clock, std.sys.Fs, std.Log, dreyri.Topics } {
+    fn work(job: str) -> Option<str> {
+        let msg = std.json.decode<Msg>(job) catch { std.json.Bad { .. } => return .None }
+        let answer = work_on(msg) catch { err => { std.Log.error("the database refused ($err)"); return .None } }
+        .Some(std.json.encode<Msg>(answer))
+    }
+}
+
+/// Works for the pages until the lane is closed. `false` when the database was busy: opening it doesn't wait for
+/// the other thread that opens it.
+priv fn worked(lane: dreyri.Lane) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.Log } {
+    try {
+        provide { sql.sqlite.Open(DATABASE, .{}), dreyri.Topics.On(lane), Database } {
+            lane.run()
+        }
+    } catch {
+        sql.Error.Busy => return false
+        err => std.Log.error("could not open $DATABASE ($err)")
+    }
+    true
+}
+
+/// The same for the API: with `reads` for calls that only read, and otherwise for those that write.
+priv fn answered(lane: dreyri.Lane, token: str, reads: bool) -> bool needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.Log } {
+    try {
+        provide { sql.sqlite.Open(DATABASE, .{}), dreyri.Topics.On(lane), Once(token.clone()), Door } {
+            try { if reads { lane.run_reads()? } else { lane.run_api()? } } catch { err => std.Log.error("the routes of the API clash (${std.text.show(err)})") }
+        }
+    } catch {
+        sql.Error.Busy => return false
+        err => std.Log.error("could not open $DATABASE ($err)")
+    }
+    true
+}
+
+priv fn nap() {
+    let never = std.sync.WaitFlag.new()
+    let _ = never.wait_timeout(10_000_000)
+    never.close()
+}

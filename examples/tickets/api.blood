@@ -45,7 +45,7 @@ pub service Api {
     fn change(id: i64, auth: Option<str>, body: NewState) -> Ticket fails { Refused }
 }
 
-priv layer ApiLive(token: str): Api needs { sql.Db, dreyri.Topics, std.sys.Stdio } {
+priv layer ApiLive(token: str): Api needs { sql.Db, dreyri.Topics, std.Log } {
     fn list(auth: Option<str>) -> Tickets fails { Refused } {
         allow(token, auth ?? "")?
         Tickets { tickets: all() catch { err => fail broken(err) } }
@@ -79,15 +79,15 @@ priv fn allow(token: str, auth: str) fails { Refused } {
 }
 
 /// The client only hears that it didn't work. What went wrong is for the log.
-priv fn broken(err: sql.Error) -> Refused needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("tickets: the database refused ($err)")
+priv fn broken(err: sql.Error) -> Refused needs { std.Log } {
+    std.Log.error("the database refused ($err)")
     Refused.NoDatabase
 }
 
 test "the API wants its token, and says what is wrong" {
     provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed } {
-        sql.exec_script(SCHEMA)?
-        provide { std.sys.Stdio.Null, dreyri.Topics.None, ApiLive("secret"), Api.Http.App, http.Exchange.FromApp } {
+        let _ = sql.migrate(migrations())?
+        provide { std.Log.Null, dreyri.Topics.None, ApiLive("secret"), Api.Http.App, http.Exchange.FromApp } {
             for path in ["/api/tickets", "/api/tickets/1"] {
                 assert http.call_exchange(http.TestReq.get(path)).status == 401
                 assert http.call_exchange(http.TestReq.get(path).bearer("secre")).status == 401

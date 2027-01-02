@@ -13,9 +13,6 @@ priv const SIGNED_IN: i64 = 14 * 24 * 3600
 priv const TRIES_AT_NAME: i64 = 10
 priv const WAIT: i64 = 15 * 60
 
-/// For `sql.exec_script`, next to `SCHEMA`.
-priv const ACCOUNTS: str = "CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT NOT NULL, password TEXT NOT NULL, wrong INTEGER NOT NULL DEFAULT 0, last_wrong INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS logins(id TEXT PRIMARY KEY, name TEXT NOT NULL, until INTEGER NOT NULL)"
-
 @derive(sql.Row)
 priv struct User { salt: str, password: str, wrong: i64, last_wrong: i64 }
 
@@ -107,7 +104,7 @@ priv const SIGN_OUT: u32 = 1002
 
 /// The two forms, in front of the API. They are ordinary ones, not messages: only an answer to an ordinary
 /// request can set a cookie. dreyri refuses them from other sites, like everything else below `/api`.
-priv layer Door: http.App needs { http.App, sql.Db, dreyri.Topics, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+priv layer Door: http.App needs { http.App, sql.Db, dreyri.Topics, std.sys.Clock, std.sys.Random, std.Log } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut b)?
         b.add(.Post, "/api/sign-in", SIGN_IN)?
@@ -139,8 +136,8 @@ priv layer Door: http.App needs { http.App, sql.Db, dreyri.Topics, std.sys.Clock
     }
 }
 
-priv fn not_now(why: str) -> http.Response needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("tickets: could not sign in or out ($why)")
+priv fn not_now(why: str) -> http.Response needs { std.Log } {
+    std.Log.error("could not sign in or out ($why)")
     http.Response.text(503, "The database did not answer. Go back and try again.")
 }
 
@@ -149,7 +146,7 @@ priv fn go(to: str) -> http.Response { http.Response.empty(303).with_header("Loc
 
 test "signing in takes the right password, and ends" {
     provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed, dreyri.Topics.None } {
-        sql.exec_script(ACCOUNTS)?
+        let _ = sql.migrate(migrations())?
         set_user("ada", "correct horse")?
         assert sign_in("ada", "correct hors")? is .None
         assert sign_in("bob", "correct horse")? is .None
@@ -166,7 +163,7 @@ test "signing in takes the right password, and ends" {
 
 test "ten wrong passwords close a name for a while" {
     provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed, dreyri.Topics.None } {
-        sql.exec_script(ACCOUNTS)?
+        let _ = sql.migrate(migrations())?
         set_user("ada", "correct horse")?
         set_user("bob", "battery staple")?
         for _ in 0..TRIES_AT_NAME { assert sign_in("ada", "wrong")? is .None }

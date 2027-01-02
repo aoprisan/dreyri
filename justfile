@@ -52,9 +52,17 @@ build:
 tutorials:
     python3 docs/tutorials/check.py
 
+# A new app with pages, accounts, a database and an API: just new ../myapp, and with --ai an assistant that asks Claude
+new path *OPTIONS:
+    @python3 starter/new.py "{{ if path =~ '^/' { path } else { invocation_directory() / path } }}" {{OPTIONS}}
+
+# Makes such an app from this working copy, and tests and runs it
+starter:
+    python3 starter/check.py
+
 # Browser checks (needs: pip install playwright && playwright install chromium)
 e2e: build
     python3 e2e/e2e.py
 
 # Everything, before a commit
-gate: check lint test tutorials e2e
+gate: check lint test tutorials starter e2e

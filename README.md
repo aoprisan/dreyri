@@ -8,7 +8,7 @@ server-sent events. No JavaScript to write.
 
 *Dreyri* is Old Norse for flowing blood.
 
-**Status:** version 0.11, for small apps on one server. Every feature has a test, browser checks cover restarts,
+**Status:** version 0.12, for small apps on one server. Every feature has a test, browser checks cover restarts,
 crashes and lost connections, and a fuzzer writes to the engine what a hostile client might. Two things to know
 before you rely on it:
 
@@ -67,6 +67,22 @@ just run tickets  # http://localhost:8088, a complete app with accounts: see the
 just test
 ```
 
+## Start an app of your own
+
+```sh
+just new ../myapp
+```
+
+This makes a complete app that stands on its own: pages, accounts, a database with migrations, a REST API, settings,
+a log, tests, and files for systemd and Caddy. It is the `tickets` example under your name, with a guide for you
+and your coding agent on how to add a feature. With `--ai` at the end, Claude also writes the first comment on each
+ticket, if you give it a key. See [`starter/`](starter/new.py).
+
+## Learn
+
 Start with [the tutorial](docs/TUTORIAL.md): a shared guestbook in one file, kept in a database. [Four more](docs/tutorials/README.md) add pages, files, a REST API and accounts. To put an app online, read [the guide](docs/DEPLOY.md). Then see [the design](docs/DESIGN.md) and [the plan](docs/PLAN.md).
 
 dreyri is [MIT licensed](LICENSE).
+
+What `just new` writes is yours: use it, change it and license it as you like, without the notice of dreyri. It comes as it
+is, without any warranty. The packages that the app fetches, dreyri among them, keep their own licences.

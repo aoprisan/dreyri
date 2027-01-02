@@ -1,0 +1,29 @@
+# Copy the program to /opt/myapp/myapp and this file to /etc/systemd/system/, then:
+#     useradd --system myapp
+#     systemctl daemon-reload && systemctl enable --now myapp
+# An account, made as the user of the app and in its folder:
+#     cd /var/lib/myapp && echo 'a long password' | sudo -u myapp /opt/myapp/myapp add ada
+# The token is in /etc/myapp.env, which only root can read: MYAPP_TOKEN=...
+[Unit]
+Description=myapp
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/opt/myapp/myapp
+EnvironmentFile=-/etc/myapp.env
+Environment=ADDRESS_HEADER=X-Forwarded-For
+User=myapp
+StateDirectory=myapp
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/myapp
+Restart=always
+RestartSec=1
+LimitNOFILE=20000
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

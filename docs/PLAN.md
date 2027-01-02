@@ -150,5 +150,22 @@ The spike is done: it works for a clean stop, and tabs don't even reload (see th
 - Done when: a browser check downloads 200 MB in several clients at a time while the page still answers, and sees that
   a download breaks off when its file goes.
 
+# v0.12: a start for apps
+
+## 19. A new app in one command (done)
+- `just new PATH` makes an app that stands on its own out of `examples/tickets`. An app in the workspace gets its grants, its
+  compiler and dreyri from there, so copying the folder by hand gives one that doesn't build.
+- One source: the generator renames the example and adds what is in `starter/app/`. It stops when a name that it
+  should change is not there any more.
+- Done when: the gate makes an app, tests it alone and gets an answer from its API, and a coding agent that sees only the
+  new app adds a feature with tests.
+
+## 20. Work that outlives a crash (done)
+- `just new PATH --ai` adds `starter/ai/assistant.blood`: Claude writes the first comment on each ticket, with strigoi and
+  kvasir. The generator puts the lines it needs into the other files, and stops when it doesn't find their places.
+- It is a thread of the app and not a second program, so its comments reach the open tabs like any other.
+- Compiled and tested like the rest: `just starter` stops the app while it waits for a stand-in of the API, starts it
+  again, and kills it after the answer. Not tried with a real key.
+
 ## Not planned
 An ORM, accounts as part of dreyri (`examples/tickets` shows how an app has them) or a CMS (Artery and Bloody cover those), client-side Wasm, or a JavaScript build step.

@@ -1,0 +1,23 @@
+/// The tables, as steps. `sql.migrate` does each step once, in order, and writes down that it did.
+///
+/// To change a table, add a step at the end. Never change one that has run somewhere: the app would then refuse to
+/// start there.
+namespace tickets
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [
+        // These three say IF NOT EXISTS because the tables are older than the steps. A new step needs no such thing.
+        sql.Migration { version: 1, name: "tickets", up: "CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, comments INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY, ticket INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL, log INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS of_ticket ON comments(ticket)" }
+        sql.Migration { version: 2, name: "accounts", up: "CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT NOT NULL, password TEXT NOT NULL, wrong INTEGER NOT NULL DEFAULT 0, last_wrong INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS logins(id TEXT PRIMARY KEY, name TEXT NOT NULL, until INTEGER NOT NULL)" }
+        sql.Migration { version: 3, name: "answers", up: "CREATE TABLE IF NOT EXISTS answers(id TEXT PRIMARY KEY, request TEXT NOT NULL, status INTEGER NOT NULL, type TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL)" }
+    ]
+}
+
+test "the steps run once, and take over the tables from before" {
+    provide { sql.sqlite.Memory, std.sys.Random.Fixed, std.sys.Clock.Fixed } {
+        sql.exec_script("CREATE TABLE tickets(id INTEGER PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, state TEXT NOT NULL, comments INTEGER NOT NULL DEFAULT 0); INSERT INTO tickets(title, text, state) VALUES('old', '', 'open')")?
+        assert sql.migrate(migrations())? == migrations().len()
+        assert sql.migrate(migrations())? == 0
+        assert all()?[0].title == "old"
+    }
+}

@@ -2,12 +2,18 @@
 
 Versions before 0.6.0 are described in the [releases](https://github.com/aoprisan/dreyri/releases).
 
-## Unreleased
+## 0.12.0
 
-For Blood 0.0.30.
+For Blood 0.0.30. Version 0.11.0 compiles with it too.
 
 **Pages**
 - A button with `data-dreyri-repeats`, the name of a `data-dreyri-together` group, repeats a stretch of its versions: it marks where the stretch begins, then where it ends, and then it stops. The stretch stays when the version changes, and goes along when the place does. `data-dreyri-state`, `--from` and `--to` on every element with this attribute let a page show it. Nothing is sent to the server.
+
+**A new app in one command**
+- `just new ../myapp` makes an app that stands on its own, with accounts, a database, a REST API, settings, a log, tests, and files for systemd and Caddy. It is `examples/tickets` under another name, so there is no second copy to keep up to date. `just starter` makes one from the working copy, tests it and runs it.
+- `just new ../myapp --ai` adds an assistant: Claude writes the first comment on each ticket, through kvasir. An answer is in a strigoi journal before the app uses it, so a crash after that doesn't pay for it twice. Without `ANTHROPIC_API_KEY` it does nothing. Neither package is needed by dreyri or by an app without `--ai`.
+- What `just new` writes is yours, without the notice of dreyri's licence.
+- `examples/tickets` uses `sql.migrate` for its tables, reads settings from the environment or `.env`, and logs with `std.Log`. It takes over a database from before. Its pages are now in `pages.blood`, and its threads in `work.blood`.
 
 **When you upgrade**
 - Your app needs no changes. Tabs that are open during the upgrade reload once, because the browser script changed.
